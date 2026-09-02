@@ -15,6 +15,7 @@ public class CandidateNews {
     private final EnumMap<RecallSource, Double> sourceScores = new EnumMap<>(RecallSource.class);
     private final Set<String> matchedInterests = new LinkedHashSet<>();
     private String candidateId;
+    private double providerRankScore;
     private double freshnessScore;
     private double exposurePenalty;
     private double finalScore;
@@ -35,12 +36,14 @@ public class CandidateNews {
     public void merge(CandidateNews other) {
         other.sourceScores.forEach((source, score) -> addSignal(source, score, null));
         matchedInterests.addAll(other.matchedInterests);
+        providerRankScore = Math.max(providerRankScore, other.providerRankScore);
     }
 
     public CandidateNews copy() {
         CandidateNews copy = new CandidateNews(news);
         copy.merge(this);
         copy.candidateId = candidateId;
+        copy.providerRankScore = providerRankScore;
         copy.freshnessScore = freshnessScore;
         copy.exposurePenalty = exposurePenalty;
         copy.finalScore = finalScore;
@@ -54,6 +57,8 @@ public class CandidateNews {
     public Set<String> matchedInterests() { return Collections.unmodifiableSet(matchedInterests); }
     public String candidateId() { return candidateId; }
     public void candidateId(String value) { candidateId = value; }
+    public double providerRankScore() { return providerRankScore; }
+    public void providerRankScore(double value) { providerRankScore = clamp(value); }
     public double freshnessScore() { return freshnessScore; }
     public void freshnessScore(double value) { freshnessScore = clamp(value); }
     public double exposurePenalty() { return exposurePenalty; }

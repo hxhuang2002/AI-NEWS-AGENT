@@ -10,11 +10,15 @@ final class RestClientFactory {
     private RestClientFactory() { }
 
     static RestClient create() {
+        return create(Duration.ofSeconds(10), Duration.ofSeconds(45));
+    }
+
+    static RestClient create(Duration connectTimeout, Duration readTimeout) {
         HttpClient httpClient = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(10))
+                .connectTimeout(connectTimeout)
                 .build();
         JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(httpClient);
-        factory.setReadTimeout(Duration.ofSeconds(45));
+        factory.setReadTimeout(readTimeout);
         return RestClient.builder().requestFactory(factory).build();
     }
 }

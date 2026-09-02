@@ -1,18 +1,62 @@
 <!DOCTYPE html>
 <html lang="zh-CN" xmlns:th="http://www.thymeleaf.org"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>资讯 · Neural News</title><link rel="stylesheet" th:href="@{/css/app.css}"></head>
 <body><div th:replace="~{fragments/nav :: nav}"></div><main class="page-shell">
-    <header class="page-header"><div><span class="kicker">CURATED FEED</span><h1>智能资讯</h1><p>单击标签切换分类，双击标签刷新该分类的新一批新闻。</p></div><div class="header-actions"><a class="btn secondary" th:href="@{/recommendation/explanation}">AI 为什么推荐</a><a class="btn secondary" th:href="@{/recommendation/recall}">多路召回</a></div></header>
+    <header class="page-header"><div><span class="kicker">CURATED FEED</span><h1>智能资讯</h1><p>单击标签切换分类，双击标签刷新当前分类；切换会立即响应。</p></div><div class="header-actions"><a class="btn secondary" th:href="@{/recommendation/explanation}">AI 为什么推荐</a><a class="btn secondary" th:href="@{/recommendation/recall}">多路召回</a></div></header>
+    <section class="news-search-entry feed-news-search" aria-labelledby="feedNewsSearchTitle">
+        <div><span class="kicker">DIRECT SEARCH</span><h2 id="feedNewsSearchTitle">搜索新闻</h2><p>主动搜索不会改变当前分类和推荐批次。</p></div>
+        <form class="news-search-form" th:action="@{/news/search}" method="get" role="search">
+            <label class="visually-hidden" for="feedNewsSearchInput">新闻关键词</label>
+            <input id="feedNewsSearchInput" type="search" name="q" maxlength="80" autocomplete="off" placeholder="输入新闻关键词" required>
+            <button class="btn primary" type="submit">搜索</button>
+        </form>
+    </section>
     <div class="alert success" th:if="${success}" th:text="${success}"></div><div class="alert error" th:if="${error}" th:text="${error}"></div>
-    <div class="feed-controls"><nav class="category-tabs" aria-label="新闻分类"><a th:each="category : ${categories}" th:href="@{/news(category=${category})}" th:attr="data-refresh-url=@{/news(category=${category},batch=${category == selectedCategory ? nextBatch : 1},refresh=true)}" data-category-tab th:text="${category}" th:title="|单击切换到${category}，双击刷新${category}|" th:classappend="${category == selectedCategory} ? 'active'">全部</a></nav><a class="btn small secondary refresh-feed" th:href="@{/news(category=${selectedCategory},batch=${nextBatch},refresh=true)}">↻ 换一批</a></div>
-    <div class="feed-refresh-note" th:if="${feedRefreshed}"><span class="refresh-dot"></span><span th:text="|已刷新“${selectedCategory}”推荐 · 第 ${selectedBatch} 批|">已刷新推荐</span></div>
+    <div class="feed-controls"><nav class="category-tabs" aria-label="新闻分类"><a th:each="category : ${categories}" th:href="@{/news(category=${category})}" th:attr="data-refresh-url=@{/news(category=${category},batch=${category == selectedCategory ? nextBatch : 1},refresh=true)}" data-category-tab th:text="${category}" th:title="${category == selectedCategory} ? |双击刷新${category}| : |单击切换到${category}|" th:classappend="${category == selectedCategory} ? 'active'">全部</a></nav><a class="btn small secondary refresh-feed" th:href="@{/news(category=${selectedCategory},batch=${nextBatch},refresh=true)}">↻ 换一批</a></div><div class="feed-refresh-note" data-feed-loading hidden>正在切换资讯…</div>
+    <div class="feed-refresh-note" th:if="${feedRefreshed}"><span class="refresh-dot"></span><span th:text="|已刷新“${selectedCategory}”推荐 · 第 ${selectedBatch} 批|">已刷新推荐</span><span th:if="${feedAgentApplied}">· Feed Agent已参与编排</span></div>
+    <div class="feed-refresh-note" th:if="${feedRestored}"><span class="refresh-dot"></span><span>已恢复进入详情前的资讯列表</span></div>
+    <section class="panel feed-agent-viz" th:if="${feedAgentDecision != null and feedAgentAttempted}" th:classappend="${feedAgentApplied} ? 'applied' : 'fallback'">
+        <div class="feed-agent-viz-head"><div><span class="kicker">FEED AGENT TRACE</span><h2>推荐决策链</h2></div><span class="agent-status" th:text="${feedAgentDecision.status.label}">Agent已参与</span></div>
+        <div class="agent-flow" aria-label="Feed Agent决策步骤">
+            <div class="agent-flow-node" th:classappend="${#lists.contains(feedAgentDecision.toolSequence, 'ReadFeedContext')} ? 'done'"><b>01</b><span>读取兴趣</span><small>分类、近期主题</small></div><i>→</i>
+            <div class="agent-flow-node" th:classappend="${#lists.contains(feedAgentDecision.toolSequence, 'InspectFeedCandidates')} ? 'done'"><b>02</b><span>检查候选</span><small th:text="|真实候选 ${feedAgentDecision.candidateCount} 条|">真实候选</small></div><i>→</i>
+            <div class="agent-flow-node" th:classappend="${#lists.contains(feedAgentDecision.toolSequence, 'FinalizeFeed')} ? 'done'"><b>03</b><span>Agent选择</span><small th:text="${feedAgentDecision.strategy}">BALANCED</small></div><i>→</i>
+            <div class="agent-flow-node guard" th:classappend="${feedAgentApplied} ? 'done'"><b>04</b><span>规则校验</span><small>白名单 · 去重 · 多样性</small></div><i>→</i>
+            <div class="agent-flow-node result" th:classappend="${feedAgentApplied} ? 'done' : 'fallback'"><b>05</b><span>输出Feed</span><small th:text="${feedAgentApplied} ? |重排 ${feedAgentDecision.selectedCount} 条| : '原链路回退'">输出结果</small></div>
+        </div>
+        <div class="feed-agent-viz-meta"><span>策略 <b th:text="${feedAgentDecision.strategy}">BALANCED</b></span><span>关注通道 <b th:text="${#lists.isEmpty(feedAgentDecision.focusChannels) ? '默认' : #strings.listJoin(feedAgentDecision.focusChannels, ' / ')}">默认</b></span><span>耗时 <b th:text="|${feedAgentDecision.latencyMillis}ms|">0ms</b></span><span>Trace <code th:text="${feedAgentDecision.runId}">feed-run</code></span></div>
+        <p class="feed-agent-viz-message" th:text="${feedAgentDecision.message}">Agent已完成候选决策</p>
+    </section>
     <section class="news-grid">
         <article class="news-card" th:each="item : ${news}">
             <div class="tag-row"><span class="tag" th:text="${item.broadCategory}">科技</span><span class="tag accent" th:if="${item.semanticTag != null and !#strings.isEmpty(item.semanticTag) and item.semanticTag != item.broadCategory}" th:text="${item.semanticTag}">AI</span></div>
-            <h2><a th:href="@{/news/detail(url=${item.url},returnCategory=${selectedCategory},returnBatch=${selectedBatch})}" th:text="${item.title}">新闻标题</a></h2><p th:text="${item.description}">摘要</p>
+            <h2><a th:href="@{/news/detail(url=${item.url},returnCategory=${selectedCategory},returnBatch=${selectedBatch},returnViewId=${feedViewId})}" th:text="${item.title}">新闻标题</a></h2><p th:text="${item.description}">摘要</p>
             <div class="meta"><span th:text="${item.source}">来源</span><span th:text="${item.publishTime}">时间</span></div>
-            <div class="card-actions"><a class="btn small primary" th:href="@{/news/detail(url=${item.url},returnCategory=${selectedCategory},returnBatch=${selectedBatch})}">查看详情</a>
+            <div class="card-actions"><a class="btn small primary" th:href="@{/news/detail(url=${item.url},returnCategory=${selectedCategory},returnBatch=${selectedBatch},returnViewId=${feedViewId})}">查看详情</a>
                 <form th:if="${item.semanticTag != null and !#strings.isEmpty(item.semanticTag) and item.semanticTag != item.broadCategory}" th:action="@{/news/dislike}" method="post"><input type="hidden" name="keyword" th:value="${item.semanticTag}"><input type="hidden" name="broadCategory" th:value="${item.broadCategory}"><input type="hidden" name="title" th:value="${item.title}"><input type="hidden" name="description" th:value="${item.description}"><input type="hidden" name="returnCategory" th:value="${selectedCategory}"><button class="btn small ghost danger" type="submit">不感兴趣</button></form>
             </div>
         </article><div class="empty panel" th:if="${#lists.isEmpty(news)}">没有可展示的资讯。</div>
     </section>
+    <div class="recommendation-popup-backdrop" data-refresh-recommendation-popup th:if="${feedRefreshed}" hidden>
+        <section class="recommendation-popup" role="dialog" aria-modal="true" aria-labelledby="recommendationPopupTitle" tabindex="-1">
+            <div class="recommendation-popup-head"><div><span class="kicker">RECOMMENDATION RECEIPT</span><h2 id="recommendationPopupTitle">本次刷新推荐说明</h2></div><button class="recommendation-popup-close" type="button" data-recommendation-popup-close aria-label="关闭推荐说明">×</button></div>
+            <p class="recommendation-popup-summary" th:if="${refreshPersonalizedCount > 0}" th:text="|本次页面中有 ${refreshPersonalizedCount} 条新闻由个性化召回通道推荐。|">本次个性化推荐</p>
+            <p class="recommendation-popup-summary" th:if="${refreshPersonalizedCount == 0}">本次没有候选通过个性化筛选，页面内容由当前新闻池补齐。</p>
+            <div class="recommendation-popup-list" th:if="${refreshPersonalizedCount > 0}">
+                <article class="recommendation-popup-item" th:each="item : ${refreshRecommendationItems}">
+                    <h3 th:text="${item.news.title}">新闻标题</h3>
+                    <div class="recommendation-channel-row">
+                        <th:block th:each="source : ${item.recallSources}">
+                            <span class="recommendation-channel recent" th:if="${source.name() == 'RECENT_INTEREST'}">Recent · 近期兴趣</span>
+                            <span class="recommendation-channel semantic" th:if="${source.name() == 'SEMANTIC'}">Semantic · 长期语义</span>
+                            <span class="recommendation-channel explore" th:if="${source.name() == 'EXPLORATION'}">Explore · 探索发现</span>
+                            <span class="recommendation-channel hot" th:if="${source.name() == 'HOT_FRESH'}">HotFresh · 热点时效</span>
+                        </th:block>
+                    </div>
+                    <p th:if="${!#sets.isEmpty(item.matchedInterests)}" th:text="|命中主题：${#strings.listJoin(item.matchedInterests, '、')}|">命中主题</p>
+                </article>
+            </div>
+            <div class="recommendation-popup-legend"><span><b>Recent</b> 最近阅读兴趣</span><span><b>Semantic</b> 长期兴趣语义相似</span><span><b>Explore</b> 相邻主题探索</span><span><b>HotFresh</b> 热点与时效</span></div>
+            <button class="btn primary recommendation-popup-confirm" type="button" data-recommendation-popup-close>知道了</button>
+        </section>
+    </div>
 </main><script th:src="@{/js/news.js}"></script></body></html>

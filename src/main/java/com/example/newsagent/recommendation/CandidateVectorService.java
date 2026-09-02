@@ -103,18 +103,19 @@ public class CandidateVectorService {
         String text = vectorText(news);
         String hash = sha256(text);
         ArticleCache cached = repository.findByUrl(news.url()).orElse(null);
+        if (cached == null) {
+            log.debug("Candidate vector warm-up deferred url={} reason=ARTICLE_CACHE_NOT_COMMITTED", news.url());
+            return List.of();
+        }
         if (reusable(cached, hash)) return cached.getSemanticVector();
         String key = news.url() == null ? hash : news.url();
         Object lock = locks.computeIfAbsent(key, ignored -> new Object());
         try {
             synchronized (lock) {
                 cached = repository.findByUrl(news.url()).orElse(null);
+                if (cached == null) return List.of();
                 if (reusable(cached, hash)) return cached.getSemanticVector();
                 List<Double> vector = List.copyOf(embeddingClient.embed(text));
-                if (cached == null) {
-                    cached = new ArticleCache(news.title(), news.description(), news.content(), news.broadCategory(),
-                            news.semanticTag(), news.url(), news.source(), news.publishTime(), news.contentSource());
-                }
                 cached.updateSemanticVector(vector, hash);
                 repository.save(cached);
                 return vector;

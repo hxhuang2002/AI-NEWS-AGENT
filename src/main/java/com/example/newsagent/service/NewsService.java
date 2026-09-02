@@ -1,15 +1,20 @@
 package com.example.newsagent.service;
 
 import com.example.newsagent.client.NewsProvider;
+import com.example.newsagent.client.NewsUnavailableException;
+import com.example.newsagent.client.ResilientNewsProviderClient;
+import com.example.newsagent.config.AppProperties;
 import com.example.newsagent.dto.NewsItemDto;
 import com.example.newsagent.entity.ArticleCache;
 import com.example.newsagent.repository.ArticleCacheRepository;
 import com.example.newsagent.recommendation.NewsFeedService;
+import com.example.newsagent.recommendation.NewsFeedResult;
 import com.example.newsagent.recommendation.RecallTrigger;
+import com.example.newsagent.recommendation.ArticleCacheMutationCoordinator;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 
@@ -19,19 +24,24 @@ public class NewsService {
     public static final List<String> CATEGORIES = List.of("全部", "科技", "健康", "财经", "教育", "环保");
     public static final int MAX_FEED_BATCH = 5;
 
-    private final NewsProvider provider;
+    private final ResilientNewsProviderClient provider;
     private final ArticleCacheRepository repository;
     private final ArticleContentService contentService;
     private final PreferenceService preferenceService;
     private final SemanticTagService semanticTagService;
     private final NewsCandidatePreparationService preparationService;
     private final NewsFeedService newsFeedService;
+    private final ArticleCacheMutationCoordinator mutationCoordinator;
+    private final ArticleCacheFallbackService databaseFallback;
 
-    public NewsService(NewsProvider provider, ArticleCacheRepository repository,
+    @Autowired
+    public NewsService(ResilientNewsProviderClient provider, ArticleCacheRepository repository,
                        ArticleContentService contentService, PreferenceService preferenceService,
                        SemanticTagService semanticTagService,
                        NewsCandidatePreparationService preparationService,
-                       NewsFeedService newsFeedService) {
+                       NewsFeedService newsFeedService,
+                       ArticleCacheMutationCoordinator mutationCoordinator,
+                       ArticleCacheFallbackService databaseFallback) {
         this.provider = provider;
         this.repository = repository;
         this.contentService = contentService;
@@ -39,6 +49,28 @@ public class NewsService {
         this.semanticTagService = semanticTagService;
         this.preparationService = preparationService;
         this.newsFeedService = newsFeedService;
+        this.mutationCoordinator = mutationCoordinator;
+        this.databaseFallback = databaseFallback;
+    }
+
+    public NewsService(NewsProvider provider, ArticleCacheRepository repository,
+                       ArticleContentService contentService, PreferenceService preferenceService,
+                       SemanticTagService semanticTagService,
+                       NewsCandidatePreparationService preparationService,
+                       NewsFeedService newsFeedService,
+                       ArticleCacheMutationCoordinator mutationCoordinator) {
+        this(new ResilientNewsProviderClient(provider, new AppProperties(), millis -> { }), repository,
+                contentService, preferenceService, semanticTagService, preparationService, newsFeedService,
+                mutationCoordinator, null);
+    }
+
+    public NewsService(NewsProvider provider, ArticleCacheRepository repository,
+                       ArticleContentService contentService, PreferenceService preferenceService,
+                       SemanticTagService semanticTagService,
+                       NewsCandidatePreparationService preparationService,
+                       NewsFeedService newsFeedService) {
+        this(provider, repository, contentService, preferenceService, semanticTagService,
+                preparationService, newsFeedService, new ArticleCacheMutationCoordinator());
     }
 
     public List<NewsItemDto> list(Long userId, String category) {
@@ -51,7 +83,16 @@ public class NewsService {
 
     public List<NewsItemDto> list(Long userId, String category, int batch, boolean refresh,
                                   RecallTrigger trigger) {
-        return newsFeedService.build(userId, normalizeCategory(category), normalizeBatch(batch), refresh, trigger).items();
+        return feed(userId, category, batch, refresh, trigger).items();
+    }
+
+    public NewsFeedResult feed(Long userId, String category, int batch, boolean refresh) {
+        return feed(userId, category, batch, refresh, RecallTrigger.PAGE_REFRESH);
+    }
+
+    public NewsFeedResult feed(Long userId, String category, int batch, boolean refresh,
+                               RecallTrigger trigger) {
+        return newsFeedService.build(userId, normalizeCategory(category), normalizeBatch(batch), refresh, trigger);
     }
 
     public List<NewsItemDto> cachedList(Long userId, String category) {
@@ -71,10 +112,9 @@ public class NewsService {
         return Math.max(1, Math.min(batch, MAX_FEED_BATCH));
     }
 
-    @Transactional
     public NewsItemDto article(String url) {
         ArticleCache article = repository.findByUrl(url).orElseGet(() -> {
-            preparationService.prepare(provider.search("全部", 20));
+            preparationService.prepare(searchProvider("全部", 20, 1, false));
             return repository.findByUrl(url).orElseThrow(() -> new IllegalArgumentException("未找到该新闻"));
         });
         ArticleContentService.ContentResult content = contentService.resolve(article);
@@ -88,7 +128,7 @@ public class NewsService {
             int previousLength = article.getContent() == null ? 0 : article.getContent().length();
             article.update(article.getTitle(), article.getDescription(), content.content(), article.getBroadCategory(),
                     semanticTag, article.getSource(), article.getPublishTime(), content.source());
-            repository.save(article);
+            mutationCoordinator.execute(() -> repository.save(article));
             if (contentChanged || sourceChanged) {
                 log.info("ARTICLE_CACHE_REPLACED url={} oldSource={} newSource={} oldLength={} newLength={} " +
                                 "contentChanged={} sourceChanged={}", article.getUrl(), previousSource,
@@ -100,12 +140,13 @@ public class NewsService {
 
     public List<NewsItemDto> searchForAgent(Long userId, String keyword, int limit) {
         return preferenceService.filterAllowed(userId,
-                preparationService.prepare(provider.search(keyword, limit * 2))).stream().limit(limit).toList();
+                preparationService.prepare(searchProvider(keyword, limit * 2, 1, false)))
+                .stream().limit(limit).toList();
     }
 
     /** Provider 搜索 + 统一语义标签与文章缓存，不执行用户偏好查询，供独立召回通道复用。 */
     public List<NewsItemDto> searchCurrent(String keyword, int limit) {
-        return preparationService.prepare(provider.search(keyword, Math.max(1, limit)));
+        return preparationService.prepare(searchProvider(keyword, Math.max(1, limit), 1, false));
     }
 
     public List<NewsItemDto> prepareCandidates(List<NewsItemDto> fetched) {
@@ -116,5 +157,26 @@ public class NewsService {
         return new NewsItemDto(article.getTitle(), article.getDescription(), article.getContent(),
                 article.getBroadCategory(), article.getSemanticTag(), article.getUrl(), article.getSource(),
                 article.getPublishTime(), article.getContentSource());
+    }
+
+    private List<NewsItemDto> searchProvider(String keyword, int limit, int page, boolean randomize) {
+        try {
+            return provider.search(keyword, limit, page, randomize);
+        } catch (RuntimeException providerFailure) {
+            List<NewsItemDto> cached = List.of();
+            try {
+                if (databaseFallback != null) cached = databaseFallback.search(keyword, limit);
+            } catch (RuntimeException databaseFailure) {
+                log.error("NEWS_SERVICE_FALLBACK mode=ARTICLE_CACHE_FAILED query={} reason={}",
+                        keyword, databaseFailure.getClass().getSimpleName());
+            }
+            if (!cached.isEmpty()) {
+                log.warn("NEWS_SERVICE_FALLBACK mode=ARTICLE_CACHE query={} count={} reason={}",
+                        keyword, cached.size(), providerFailure.getClass().getSimpleName());
+                return cached;
+            }
+            if (provider.resilienceEnabled()) throw new NewsUnavailableException(providerFailure);
+            throw providerFailure;
+        }
     }
 }

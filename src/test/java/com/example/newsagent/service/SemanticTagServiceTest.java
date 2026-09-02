@@ -98,6 +98,43 @@ class SemanticTagServiceTest {
     }
 
     @Test
+    void rankingNoiseIsRejectedAndRepairCanSelectARealEntity() {
+        RecordingLlmClient llm = new RecordingLlmClient((system, prompt) -> system.contains("_PRIMARY")
+                ? respondAll(prompt, "TOP10", 0.99)
+                : respondAll(prompt, "腾讯", 0.88));
+        SemanticTagService.TaggingOutcome outcome = service(llm).generateTagsWithMetrics(List.of(news(
+                "财经TOP10｜腾讯一季度净利润下降", "腾讯公布季度财务数据。", "财经", "ranking-noise")));
+
+        assertThat(outcome.results()).singleElement().satisfies(result -> {
+            assertThat(result.semanticTag()).isEqualTo("腾讯");
+            assertThat(result.stage()).isEqualTo("REPAIR");
+        });
+        assertThat(outcome.validatorRejected()).isEqualTo(1);
+    }
+
+    @Test
+    void cachedOrLocalRankingTokensCannotLeakIntoFastTagResolution() {
+        SemanticTagService service = service(new RecordingLlmClient((system, prompt) -> ""));
+
+        String resolved = service.resolveSemanticTag(
+                "财经TOP10｜多条互不相关的财经消息",
+                "NO.1栏目汇总了多个不同主题。", "", "财经", "TOP10");
+
+        assertThat(resolved).isEmpty();
+    }
+
+    @Test
+    void fastResolutionRecognizesCrossBorderEcommerceWithoutChangingProviderCategory() {
+        SemanticTagService service = service(new RecordingLlmClient((system, prompt) -> ""));
+
+        String resolved = service.resolveSemanticTag(
+                "跨境电商下半场要让中国品牌在世界立起来",
+                "企业通过跨境电子商务拓展海外市场。", "", "科技", "");
+
+        assertThat(resolved).isEqualTo("跨境电商");
+    }
+
+    @Test
     void partialAndMalformedPrimaryItemsDoNotDiscardValidResults() {
         RecordingLlmClient llm = new RecordingLlmClient((system, prompt) -> {
             if (system.contains("_REPAIR")) return respondAll(prompt, "睡眠健康", 0.84);

@@ -11,4 +11,6 @@ public interface KnowledgeMemoryRepository extends JpaRepository<KnowledgeMemory
     List<KnowledgeMemory> findTop20ByUserIdOrderByTimestampDesc(Long userId);
     List<KnowledgeMemory> findAllByUserIdOrderByTimestampDesc(Long userId);
     Optional<KnowledgeMemory> findFirstByUserIdAndSourceUrlOrderByTimestampDesc(Long userId, String sourceUrl);
+    List<KnowledgeMemory> findByUserIdAndSourceUrlOrderByTimestampDesc(Long userId, String sourceUrl);
+    long countByUserIdAndSourceUrl(Long userId, String sourceUrl);
 }

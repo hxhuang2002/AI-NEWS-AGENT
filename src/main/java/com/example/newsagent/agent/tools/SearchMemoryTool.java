@@ -28,7 +28,7 @@ public class SearchMemoryTool implements AgentTool {
     }
 
     public String getName() { return "SearchMemory"; }
-    public String getDescription() { return "在当前用户过去阅读过的文章 Chunk 中进行语义搜索，用于确认长期关注主题。"; }
+    public String getDescription() { return "在当前用户过去阅读过的文章 Chunk 中执行语义、BM25 与元数据混合检索，用于确认长期关注主题。"; }
     public JsonNode getParametersSchema() {
         ObjectNode propertiesNode = mapper.createObjectNode();
         propertiesNode.set("query", mapper.createObjectNode().put("type", "string")
@@ -59,7 +59,11 @@ public class SearchMemoryTool implements AgentTool {
             ChunkRetriever.Result match = matches.get(i);
             items.addObject().put("rank", i + 1).put("articleTitle", match.chunk().getArticleTitle())
                     .put("sourceUrl", match.chunk().getSourceUrl()).put("chunkIndex", match.chunk().getChunkIndex())
-                    .put("similarity", match.score()).put("content", match.chunk().getTextContent());
+                    .put("relevance", match.score()).put("similarity", match.score())
+                    .putPOJO("retrievalChannels", match.matchedChannels())
+                    .put("semanticScore", match.semanticScore()).put("keywordScore", match.keywordScore())
+                    .put("metadataScore", match.metadataScore()).put("rrfScore", match.rrfScore())
+                    .put("rerankScore", match.rerankScore()).put("content", match.chunk().getTextContent());
         }
         return result;
     }

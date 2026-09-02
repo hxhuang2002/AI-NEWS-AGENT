@@ -6,7 +6,9 @@ import com.example.newsagent.entity.KnowledgeMemory;
 import com.example.newsagent.entity.Preference;
 import com.example.newsagent.repository.KnowledgeMemoryRepository;
 import com.example.newsagent.repository.PreferenceRepository;
+import com.example.newsagent.repository.UserArticleReadRepository;
 import com.example.newsagent.service.SemanticTagService;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.time.Duration;
@@ -23,21 +25,33 @@ import java.util.Set;
 @Component
 public class RecallContextFactory {
     private final KnowledgeMemoryRepository memoryRepository;
+    private final UserArticleReadRepository readRepository;
     private final PreferenceRepository preferenceRepository;
     private final SemanticTagService semanticTagService;
     private final RecommendationExposureTracker exposureTracker;
     private final AppProperties.Recall properties;
+
+    @Autowired
+    public RecallContextFactory(KnowledgeMemoryRepository memoryRepository,
+                                UserArticleReadRepository readRepository,
+                                PreferenceRepository preferenceRepository,
+                                SemanticTagService semanticTagService,
+                                RecommendationExposureTracker exposureTracker,
+                                AppProperties appProperties) {
+        this.memoryRepository = memoryRepository;
+        this.readRepository = readRepository;
+        this.preferenceRepository = preferenceRepository;
+        this.semanticTagService = semanticTagService;
+        this.exposureTracker = exposureTracker;
+        this.properties = appProperties.getRecommendation().getRecall();
+    }
 
     public RecallContextFactory(KnowledgeMemoryRepository memoryRepository,
                                 PreferenceRepository preferenceRepository,
                                 SemanticTagService semanticTagService,
                                 RecommendationExposureTracker exposureTracker,
                                 AppProperties appProperties) {
-        this.memoryRepository = memoryRepository;
-        this.preferenceRepository = preferenceRepository;
-        this.semanticTagService = semanticTagService;
-        this.exposureTracker = exposureTracker;
-        this.properties = appProperties.getRecommendation().getRecall();
+        this(memoryRepository, null, preferenceRepository, semanticTagService, exposureTracker, appProperties);
     }
 
     public RecallContext create(Long userId) {
@@ -62,6 +76,12 @@ public class RecallContextFactory {
         allMemories.stream().filter(memory -> !memory.getTimestamp().isBefore(seenCutoff))
                 .map(KnowledgeMemory::getSourceUrl).filter(url -> url != null && !url.isBlank())
                 .map(CandidateMerger::normalizeUrl).forEach(seen::add);
+        if (readRepository != null) {
+            readRepository.findByUserIdAndLastMeaningfulAtAfterOrderByLastMeaningfulAtDesc(userId, seenCutoff).stream()
+                    .map(com.example.newsagent.entity.UserArticleRead::getSourceUrl)
+                    .filter(url -> url != null && !url.isBlank())
+                    .map(CandidateMerger::normalizeUrl).forEach(seen::add);
+        }
         List<NewsItemDto> categoryPool = (currentNewsPool == null ? List.<NewsItemDto>of() : currentNewsPool)
                 .stream().filter(item -> "全部".equals(selectedCategory)
                         || selectedCategory.equals(com.example.newsagent.service.NewsService
@@ -83,8 +103,9 @@ public class RecallContextFactory {
             double ageHours = Math.max(0.0, Duration.between(memory.getTimestamp(), now).toMinutes() / 60.0);
             double recency = Math.pow(0.5, ageHours / halfLife);
             MutableInterest value = aggregate.computeIfAbsent(tag, ignored -> new MutableInterest());
-            value.readCount++;
-            value.score += recency;
+            int readCount = memory.getReadCount();
+            value.readCount += readCount;
+            value.score += recency * (1.0 + 0.25 * Math.log1p(Math.max(0, readCount - 1)));
             if (value.lastReadAt == null || memory.getTimestamp().isAfter(value.lastReadAt)) {
                 value.lastReadAt = memory.getTimestamp();
                 value.latestRecency = recency;
@@ -119,7 +140,8 @@ public class RecallContextFactory {
             List<Double> vector = memory.getVector();
             if (vector == null || vector.size() != dimensions) continue;
             double ageHours = Math.max(0.0, Duration.between(memory.getTimestamp(), now).toMinutes() / 60.0);
-            double weight = Math.pow(0.5, ageHours / halfLife);
+            double weight = Math.pow(0.5, ageHours / halfLife)
+                    * (1.0 + 0.15 * Math.log1p(Math.max(0, memory.getReadCount() - 1)));
             for (int i = 0; i < dimensions; i++) result[i] += vector.get(i) * weight;
             totalWeight += weight;
         }

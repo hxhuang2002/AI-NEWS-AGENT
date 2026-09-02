@@ -7,6 +7,14 @@
         <div><div class="eyebrow">PERSONAL INTELLIGENCE BRIEFING</div><h1>早上好，<span th:text="${sessionInfo.phone}">用户</span></h1><p>你的阅读正在形成可检索、可解释、可审计的长期兴趣图谱。</p></div>
         <form th:action="@{/agent/run}" method="post"><button class="btn primary glow" type="submit">运行一次 AI Agent <span>→</span></button></form>
     </section>
+    <section class="news-search-entry home-news-search" aria-labelledby="homeNewsSearchTitle">
+        <div><span class="kicker">NEWS SEARCH</span><h2 id="homeNewsSearchTitle">搜索你想看的新闻</h2><p>输入主题、人物、机构或事件关键词，直接查询相关新闻。</p></div>
+        <form class="news-search-form" th:action="@{/news/search}" method="get" role="search">
+            <label class="visually-hidden" for="homeNewsSearchInput">新闻关键词</label>
+            <input id="homeNewsSearchInput" type="search" name="q" maxlength="80" autocomplete="off" placeholder="例如：人工智能、国产芯片、利率政策" required>
+            <button class="btn primary" type="submit">搜索新闻</button>
+        </form>
+    </section>
     <div class="alert warning" th:if="${featureWarning}" th:text="${featureWarning}"></div>
     <section class="dashboard-grid">
         <div class="panel span-2"><div class="section-head"><div><span class="kicker">TODAY</span><h2>今日个性化推荐</h2></div><a th:href="@{/news}">查看全部</a></div>

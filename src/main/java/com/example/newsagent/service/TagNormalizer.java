@@ -35,6 +35,8 @@ public class TagNormalizer {
         canonical(aliases, "GPU芯片", "GPU", "图形处理器", "GPU 芯片");
         canonical(aliases, "自动驾驶", "无人驾驶", "智能驾驶");
         canonical(aliases, "智能手机", "智能终端手机", "手机产业");
+        canonical(aliases, "跨境电商", "跨境电子商务", "跨境电商平台");
+        canonical(aliases, "品牌出海", "出海品牌", "品牌全球化", "中国品牌出海");
         canonical(aliases, "睡眠健康", "睡眠管理", "睡眠问题", "失眠健康");
         canonical(aliases, "心血管", "心血管健康", "心脏健康");
         canonical(aliases, "心理健康", "心理卫生", "情绪健康");

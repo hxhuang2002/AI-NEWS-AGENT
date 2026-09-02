@@ -16,11 +16,14 @@ class TagValidatorTest {
                 .allSatisfy(alias -> assertThat(normalizer.normalize(alias)).isEqualTo("AI Agent"));
         assertThat(normalizer.normalize("金价")).isEqualTo("黄金价格");
         assertThat(normalizer.normalize("数字教育")).isEqualTo("教育数字化");
+        assertThat(normalizer.normalize("跨境电子商务")).isEqualTo("跨境电商");
+        assertThat(normalizer.normalize("中国品牌出海")).isEqualTo("品牌出海");
     }
 
     @Test
     void rejectsWholeClassesOfLowQualityTags() {
-        assertThat(List.of("最新", "突然", "发布", "行业动态", "综合科技", "2026年8月", "1350元"))
+        assertThat(List.of("最新", "突然", "发布", "行业动态", "综合科技", "2026年8月", "1350元",
+                        "TOP10", "财经TOP10", "NO.1", "今日热榜", "一周盘点"))
                 .allSatisfy(tag -> assertThat(validator.isLowQuality(tag, "科技", "普通新闻标题")).isTrue());
     }
 

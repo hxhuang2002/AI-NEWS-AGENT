@@ -12,6 +12,7 @@ public class AppProperties {
     private final Rag rag = new Rag();
     private final Tagging tagging = new Tagging();
     private final Recommendation recommendation = new Recommendation();
+    private final NewsResilience newsResilience = new NewsResilience();
     private final Endpoint deepseek = new Endpoint();
     private final Endpoint embedding = new Endpoint();
     private final Endpoint news = new Endpoint();
@@ -21,6 +22,7 @@ public class AppProperties {
     public Rag getRag() { return rag; }
     public Tagging getTagging() { return tagging; }
     public Recommendation getRecommendation() { return recommendation; }
+    public NewsResilience getNewsResilience() { return newsResilience; }
     public Endpoint getDeepseek() { return deepseek; }
     public Endpoint getEmbedding() { return embedding; }
     public Endpoint getNews() { return news; }
@@ -65,6 +67,30 @@ public class AppProperties {
         private int relatedMemoryTopK = 3;
         private double relatedMemoryMinSimilarity = 0.55;
         private double memoryTriggerSimilarity = 0.62;
+        private boolean hybridEnabled = true;
+        private int channelCandidateLimit = 24;
+        private double semanticCandidateMinSimilarity = 0.05;
+        private double bm25K1 = 1.2;
+        private double bm25B = 0.75;
+        private double metadataRecencyHalfLifeDays = 30;
+        private int rrfK = 60;
+        private double semanticRrfWeight = 1.0;
+        private double keywordRrfWeight = 0.9;
+        private double metadataRrfWeight = 0.7;
+        private double finalSemanticWeight = 0.50;
+        private double finalKeywordWeight = 0.20;
+        private double finalMetadataWeight = 0.10;
+        private double finalRrfWeight = 0.20;
+        private boolean rerankEnabled = true;
+        private int rerankCandidateLimit = 8;
+        private double rerankBlend = 0.20;
+        private int rerankTextLimit = 700;
+        private boolean indexOnOpen;
+        private boolean asyncIndexEnabled = true;
+        private int engagementMinSeconds = 30;
+        private int engagementMinScrollPercent = 60;
+        private int firstQueryWaitMillis = 1500;
+        private int readSessionDedupMinutes = 5;
 
         public int getChunkSize() { return chunkSize; }
         public void setChunkSize(int chunkSize) { this.chunkSize = chunkSize; }
@@ -86,6 +112,95 @@ public class AppProperties {
         public void setRelatedMemoryMinSimilarity(double value) { this.relatedMemoryMinSimilarity = value; }
         public double getMemoryTriggerSimilarity() { return memoryTriggerSimilarity; }
         public void setMemoryTriggerSimilarity(double value) { this.memoryTriggerSimilarity = value; }
+        public boolean isHybridEnabled() { return hybridEnabled; }
+        public void setHybridEnabled(boolean value) { this.hybridEnabled = value; }
+        public int getChannelCandidateLimit() { return channelCandidateLimit; }
+        public void setChannelCandidateLimit(int value) { this.channelCandidateLimit = value; }
+        public double getSemanticCandidateMinSimilarity() { return semanticCandidateMinSimilarity; }
+        public void setSemanticCandidateMinSimilarity(double value) { this.semanticCandidateMinSimilarity = value; }
+        public double getBm25K1() { return bm25K1; }
+        public void setBm25K1(double value) { this.bm25K1 = value; }
+        public double getBm25B() { return bm25B; }
+        public void setBm25B(double value) { this.bm25B = value; }
+        public double getMetadataRecencyHalfLifeDays() { return metadataRecencyHalfLifeDays; }
+        public void setMetadataRecencyHalfLifeDays(double value) { this.metadataRecencyHalfLifeDays = value; }
+        public int getRrfK() { return rrfK; }
+        public void setRrfK(int value) { this.rrfK = value; }
+        public double getSemanticRrfWeight() { return semanticRrfWeight; }
+        public void setSemanticRrfWeight(double value) { this.semanticRrfWeight = value; }
+        public double getKeywordRrfWeight() { return keywordRrfWeight; }
+        public void setKeywordRrfWeight(double value) { this.keywordRrfWeight = value; }
+        public double getMetadataRrfWeight() { return metadataRrfWeight; }
+        public void setMetadataRrfWeight(double value) { this.metadataRrfWeight = value; }
+        public double getFinalSemanticWeight() { return finalSemanticWeight; }
+        public void setFinalSemanticWeight(double value) { this.finalSemanticWeight = value; }
+        public double getFinalKeywordWeight() { return finalKeywordWeight; }
+        public void setFinalKeywordWeight(double value) { this.finalKeywordWeight = value; }
+        public double getFinalMetadataWeight() { return finalMetadataWeight; }
+        public void setFinalMetadataWeight(double value) { this.finalMetadataWeight = value; }
+        public double getFinalRrfWeight() { return finalRrfWeight; }
+        public void setFinalRrfWeight(double value) { this.finalRrfWeight = value; }
+        public boolean isRerankEnabled() { return rerankEnabled; }
+        public void setRerankEnabled(boolean value) { this.rerankEnabled = value; }
+        public int getRerankCandidateLimit() { return rerankCandidateLimit; }
+        public void setRerankCandidateLimit(int value) { this.rerankCandidateLimit = value; }
+        public double getRerankBlend() { return rerankBlend; }
+        public void setRerankBlend(double value) { this.rerankBlend = value; }
+        public int getRerankTextLimit() { return rerankTextLimit; }
+        public void setRerankTextLimit(int value) { this.rerankTextLimit = value; }
+        public boolean isIndexOnOpen() { return indexOnOpen; }
+        public void setIndexOnOpen(boolean value) { this.indexOnOpen = value; }
+        public boolean isAsyncIndexEnabled() { return asyncIndexEnabled; }
+        public void setAsyncIndexEnabled(boolean value) { this.asyncIndexEnabled = value; }
+        public int getEngagementMinSeconds() { return engagementMinSeconds; }
+        public void setEngagementMinSeconds(int value) { this.engagementMinSeconds = value; }
+        public int getEngagementMinScrollPercent() { return engagementMinScrollPercent; }
+        public void setEngagementMinScrollPercent(int value) { this.engagementMinScrollPercent = value; }
+        public int getFirstQueryWaitMillis() { return firstQueryWaitMillis; }
+        public void setFirstQueryWaitMillis(int value) { this.firstQueryWaitMillis = value; }
+        public int getReadSessionDedupMinutes() { return readSessionDedupMinutes; }
+        public void setReadSessionDedupMinutes(int value) { this.readSessionDedupMinutes = value; }
+    }
+
+    /** 外部新闻源的重试、熔断和缓存兜底参数；总开关关闭后恢复为单次直连。 */
+    public static class NewsResilience {
+        private boolean enabled = true;
+        private int maxRetries = 1;
+        private long initialBackoffMillis = 250;
+        private double backoffMultiplier = 2.0;
+        private double jitterFactor = 0.20;
+        private int connectTimeoutMillis = 1_500;
+        private int readTimeoutMillis = 3_000;
+        private int failureThreshold = 5;
+        private int openDurationSeconds = 30;
+        private boolean staleCacheEnabled = true;
+        private int staleMaxAgeSeconds = 3_600;
+        private boolean databaseFallbackEnabled = true;
+
+        public boolean isEnabled() { return enabled; }
+        public void setEnabled(boolean enabled) { this.enabled = enabled; }
+        public int getMaxRetries() { return maxRetries; }
+        public void setMaxRetries(int maxRetries) { this.maxRetries = maxRetries; }
+        public long getInitialBackoffMillis() { return initialBackoffMillis; }
+        public void setInitialBackoffMillis(long value) { this.initialBackoffMillis = value; }
+        public double getBackoffMultiplier() { return backoffMultiplier; }
+        public void setBackoffMultiplier(double value) { this.backoffMultiplier = value; }
+        public double getJitterFactor() { return jitterFactor; }
+        public void setJitterFactor(double value) { this.jitterFactor = value; }
+        public int getConnectTimeoutMillis() { return connectTimeoutMillis; }
+        public void setConnectTimeoutMillis(int value) { this.connectTimeoutMillis = value; }
+        public int getReadTimeoutMillis() { return readTimeoutMillis; }
+        public void setReadTimeoutMillis(int value) { this.readTimeoutMillis = value; }
+        public int getFailureThreshold() { return failureThreshold; }
+        public void setFailureThreshold(int value) { this.failureThreshold = value; }
+        public int getOpenDurationSeconds() { return openDurationSeconds; }
+        public void setOpenDurationSeconds(int value) { this.openDurationSeconds = value; }
+        public boolean isStaleCacheEnabled() { return staleCacheEnabled; }
+        public void setStaleCacheEnabled(boolean value) { this.staleCacheEnabled = value; }
+        public int getStaleMaxAgeSeconds() { return staleMaxAgeSeconds; }
+        public void setStaleMaxAgeSeconds(int value) { this.staleMaxAgeSeconds = value; }
+        public boolean isDatabaseFallbackEnabled() { return databaseFallbackEnabled; }
+        public void setDatabaseFallbackEnabled(boolean value) { this.databaseFallbackEnabled = value; }
     }
 
     public static class Tagging {
@@ -112,8 +227,41 @@ public class AppProperties {
 
     public static class Recommendation {
         private final Recall recall = new Recall();
+        private final FeedAgent feedAgent = new FeedAgent();
 
         public Recall getRecall() { return recall; }
+        public FeedAgent getFeedAgent() { return feedAgent; }
+    }
+
+    /**
+     * 资讯页 Agent 只负责在服务端真实候选集合内做受约束决策；关闭、超时或失败时仍返回原推荐链路。
+     */
+    public static class FeedAgent {
+        private boolean enabled;
+        private boolean refreshOnly = true;
+        private int maxSteps = 4;
+        private int timeoutMillis = 3_000;
+        private int headSize = 6;
+        private int executorCoreSize = 1;
+        private int executorMaxSize = 2;
+        private int executorQueueCapacity = 16;
+
+        public boolean isEnabled() { return enabled; }
+        public void setEnabled(boolean enabled) { this.enabled = enabled; }
+        public boolean isRefreshOnly() { return refreshOnly; }
+        public void setRefreshOnly(boolean refreshOnly) { this.refreshOnly = refreshOnly; }
+        public int getMaxSteps() { return maxSteps; }
+        public void setMaxSteps(int maxSteps) { this.maxSteps = maxSteps; }
+        public int getTimeoutMillis() { return timeoutMillis; }
+        public void setTimeoutMillis(int timeoutMillis) { this.timeoutMillis = timeoutMillis; }
+        public int getHeadSize() { return headSize; }
+        public void setHeadSize(int headSize) { this.headSize = headSize; }
+        public int getExecutorCoreSize() { return executorCoreSize; }
+        public void setExecutorCoreSize(int executorCoreSize) { this.executorCoreSize = executorCoreSize; }
+        public int getExecutorMaxSize() { return executorMaxSize; }
+        public void setExecutorMaxSize(int executorMaxSize) { this.executorMaxSize = executorMaxSize; }
+        public int getExecutorQueueCapacity() { return executorQueueCapacity; }
+        public void setExecutorQueueCapacity(int executorQueueCapacity) { this.executorQueueCapacity = executorQueueCapacity; }
     }
 
     public static class Recall {
@@ -128,6 +276,11 @@ public class AppProperties {
         private int currentPoolSize = 40;
         private int currentPoolTtlSeconds = 300;
         private int newsSearchTtlSeconds = 180;
+        private boolean topicApiEnabled = true;
+        private int topicApiLimit = 3;
+        private int topicApiTimeoutMillis = 1_800;
+        private int topicApiExecutorSize = 6;
+        private int topicApiQueueCapacity = 32;
         private int explorationTopicCount = 4;
         private int explorationRecallLimit = 8;
         private int explorationTtlMinutes = 30;
@@ -143,8 +296,8 @@ public class AppProperties {
         private int exposureWindowMinutes = 30;
         private double exposurePenaltyWeight = 0.12;
         private int vectorWarmupLimit = 6;
-        private int channelTimeoutMillis = 1_000;
-        private int overallTimeoutMillis = 1_500;
+        private int channelTimeoutMillis = 2_500;
+        private int overallTimeoutMillis = 3_000;
         private int executorCoreSize = 4;
         private int executorMaxSize = 4;
         private int executorQueueCapacity = 32;
@@ -182,6 +335,16 @@ public class AppProperties {
         public void setCurrentPoolTtlSeconds(int value) { this.currentPoolTtlSeconds = value; }
         public int getNewsSearchTtlSeconds() { return newsSearchTtlSeconds; }
         public void setNewsSearchTtlSeconds(int value) { this.newsSearchTtlSeconds = value; }
+        public boolean isTopicApiEnabled() { return topicApiEnabled; }
+        public void setTopicApiEnabled(boolean value) { this.topicApiEnabled = value; }
+        public int getTopicApiLimit() { return topicApiLimit; }
+        public void setTopicApiLimit(int value) { this.topicApiLimit = value; }
+        public int getTopicApiTimeoutMillis() { return topicApiTimeoutMillis; }
+        public void setTopicApiTimeoutMillis(int value) { this.topicApiTimeoutMillis = value; }
+        public int getTopicApiExecutorSize() { return topicApiExecutorSize; }
+        public void setTopicApiExecutorSize(int value) { this.topicApiExecutorSize = value; }
+        public int getTopicApiQueueCapacity() { return topicApiQueueCapacity; }
+        public void setTopicApiQueueCapacity(int value) { this.topicApiQueueCapacity = value; }
         public int getExplorationTopicCount() { return explorationTopicCount; }
         public void setExplorationTopicCount(int value) { this.explorationTopicCount = value; }
         public int getExplorationRecallLimit() { return explorationRecallLimit; }

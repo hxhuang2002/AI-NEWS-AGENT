@@ -369,16 +369,18 @@ public class MultiChannelRecallService {
     }
 
     private double providerRank(RecallContext context, CandidateNews candidate) {
+        double rank = candidate.providerRankScore();
         String candidateKey = key(candidate);
         for (int i = 0; i < context.currentNewsPool().size(); i++) {
             var news = context.currentNewsPool().get(i);
             String url = CandidateMerger.normalizeUrl(news.url());
             String poolKey = url.isBlank() ? CandidateMerger.normalizeTitle(news.title()) : url;
             if (candidateKey.equals(poolKey)) {
-                return 1.0 - i / (double) Math.max(1, context.currentNewsPool().size());
+                rank = Math.max(rank, 1.0 - i / (double) Math.max(1, context.currentNewsPool().size()));
+                break;
             }
         }
-        return 0.0;
+        return rank;
     }
 
     private MultiRecallStatus status(Map<RecallSource, ChannelResult> channelResults,

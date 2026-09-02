@@ -1,14 +1,14 @@
 <!DOCTYPE html>
 <html lang="zh-CN" xmlns:th="http://www.thymeleaf.org"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="_csrf" th:content="${_csrf.token}"><meta name="_csrf_header" th:content="${_csrf.headerName}"><title th:text="${article.title} + ' · Neural News'">详情</title><link rel="stylesheet" th:href="@{/css/app.css}"></head>
-<body><div th:replace="~{fragments/nav :: nav}"></div><main class="page-shell detail-layout" id="articlePage" th:attr="data-url=${article.url}">
+<body><div th:replace="~{fragments/nav :: nav}"></div><main class="page-shell detail-layout" id="articlePage" th:attr="data-url=${article.url},data-engagement-min-seconds=${engagementMinSeconds},data-engagement-min-scroll=${engagementMinScrollPercent}">
     <article class="article-panel">
-        <a class="back-link" th:href="@{/news(category=${returnCategory},batch=${returnBatch})}">← 返回资讯</a><div class="tag-row"><span class="tag" th:text="${article.broadCategory}">科技</span><span class="tag accent" th:if="${article.semanticTag != null and !#strings.isEmpty(article.semanticTag) and article.semanticTag != article.broadCategory}" th:text="${article.semanticTag}">AI</span><span class="source-flag" th:text="${summaryFallback} ? '新闻摘要' : '完整正文'">正文状态</span><a class="original-link" th:if="${originalUrlAvailable}" th:href="${article.url}" target="_blank" rel="noopener noreferrer nofollow" aria-label="在新窗口查看新闻原文">查看原文 ↗</a></div>
+        <a class="back-link" th:if="${returnQuery != null and !#strings.isEmpty(returnQuery)}" th:href="@{/news/search(q=${returnQuery})}">← 返回搜索结果</a><a class="back-link" th:unless="${returnQuery != null and !#strings.isEmpty(returnQuery)}" th:href="@{/news(category=${returnCategory},batch=${returnBatch},restore=true,viewId=${returnViewId})}">← 返回资讯</a><div class="tag-row"><span class="tag" th:text="${article.broadCategory}">科技</span><span class="tag accent" th:if="${article.semanticTag != null and !#strings.isEmpty(article.semanticTag) and article.semanticTag != article.broadCategory}" th:text="${article.semanticTag}">AI</span><span class="source-flag" th:text="${summaryFallback} ? '新闻摘要' : '完整正文'">正文状态</span><a class="original-link" th:if="${originalUrlAvailable}" th:href="${article.url}" target="_blank" rel="noopener noreferrer nofollow" aria-label="在新窗口查看新闻原文">查看原文 ↗</a></div>
         <h1 th:text="${article.title}">文章标题</h1><div class="meta"><span th:text="${article.source}">来源</span><span th:text="${article.publishTime}">时间</span></div>
         <div class="alert warning" th:if="${summaryFallback}"><span>暂未获取到完整正文，当前显示新闻摘要。</span></div>
         <div class="alert warning" th:if="${featureWarning}" th:text="${featureWarning}"></div><div class="article-body" th:text="${article.content}">正文</div>
     </article>
     <aside class="insight-column">
-        <section class="panel ai-panel"><span class="kicker">CHUNK RAG</span><h2>针对本文提问</h2><p class="muted">只依据检索到的本文 Chunk 回答。</p>
+        <section class="panel ai-panel"><span class="kicker">CHUNK RAG</span><h2>针对本文提问</h2><p class="muted">只依据检索到的本文 Chunk 回答；首次使用时会按需建立语义索引。</p><div id="articleIndexStatus" class="api-status"></div>
             <form id="ragForm" class="inline-question"><textarea id="question" placeholder="例如：这篇文章强调了哪些 Agent 安全边界？" required></textarea><button class="btn primary" type="submit">检索并回答</button></form>
             <div id="ragStatus" class="api-status"></div><div id="ragAnswer" class="analysis-output"></div><div id="evidenceList" class="evidence-list"></div>
         </section>

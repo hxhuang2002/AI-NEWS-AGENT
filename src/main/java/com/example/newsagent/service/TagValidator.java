@@ -33,6 +33,12 @@ public class TagValidator {
                     "光伏", "风电", "回收", "垃圾分类", "电动汽车")
     );
     private static final Pattern NUMERIC_ONLY = Pattern.compile("^[\\d.,%％￥¥$€年月日号时分秒\\-/]+$");
+    /** 榜单序号、栏目名和编辑包装词不是可复用的用户兴趣主题。 */
+    private static final Pattern EDITORIAL_RANKING_NOISE = Pattern.compile(
+            "(?iu)^(?:[\\p{IsHan}]{0,8})?(?:top\\s*\\d{1,3}|no\\.?\\s*\\d{1,3}|"
+                    + "第\\s*\\d{1,3}\\s*(?:条|期|名)|前\\s*\\d{1,3}|热搜(?:榜)?|排行榜|榜单|"
+                    + "今日(?:要闻|看点|热榜)|每日(?:要闻|速览|一览)|本周(?:要闻|盘点)|一周盘点|"
+                    + "早间快讯|晚间快讯|新闻早知道)(?:[\\p{IsHan}]{0,6})?$");
     private static final Pattern STABLE_TOPIC_SHAPE = Pattern.compile(
             ".*(?:技术|平台|系统|产品|芯片|手机|汽车|机器人|健康|疾病|医疗|管理|价格|利率|投资|市场|教育|就业|考试|能源|储能|电池|环保|污染|政策|公司|集团|大学|研究院|实验室)$",
             Pattern.CASE_INSENSITIVE);
@@ -95,6 +101,7 @@ public class TagValidator {
                 || tag.matches(".*(?:资讯|早报|日报|要闻|消息|动态)$")) return "GENERIC_NEWS_TERM";
         if (RHETORICAL_OR_GRAMMATICAL_TERMS.stream().anyMatch(tag::equalsIgnoreCase)) return "RHETORICAL_TERM";
         if (NUMERIC_ONLY.matcher(tag).matches() || mostlyDigits(tag)) return "NUMERIC_TAG";
+        if (EDITORIAL_RANKING_NOISE.matcher(tag).matches()) return "EDITORIAL_RANKING_NOISE";
         if (hasAbnormalPunctuation(tag)) return "ABNORMAL_PUNCTUATION";
         if (isTitleEquivalent(tag, title)) return "TITLE_COPY";
         if (length > 12 && (tag.contains("的") || tag.matches(".*(?:表示|认为|宣布|引发|推动|导致|成为).*"))) {

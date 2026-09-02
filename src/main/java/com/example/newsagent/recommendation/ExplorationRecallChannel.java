@@ -8,6 +8,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.stereotype.Component;
 
@@ -47,17 +48,28 @@ public class ExplorationRecallChannel implements RecallChannel {
     private final CandidateMerger merger;
     private final AppProperties.Recall properties;
     private final Executor executor;
+    private final TopicNewsRecallService topicNewsRecallService;
     private final ConcurrentHashMap<TopicKey, TopicSnapshot> topicCache = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<TopicKey, Boolean> inFlight = new ConcurrentHashMap<>();
 
+    @Autowired
     public ExplorationRecallChannel(LlmClient llmClient, ObjectMapper mapper, CandidateMerger merger,
                                     AppProperties appProperties,
-                                    @Qualifier("recommendationBackgroundExecutor") Executor executor) {
+                                    @Qualifier("recommendationBackgroundExecutor") Executor executor,
+                                    TopicNewsRecallService topicNewsRecallService) {
         this.llmClient = llmClient;
         this.mapper = mapper;
         this.merger = merger;
         this.properties = appProperties.getRecommendation().getRecall();
         this.executor = executor;
+        this.topicNewsRecallService = topicNewsRecallService;
+    }
+
+    /** 保留轻量单元测试构造方式；Spring 运行时使用带 TopicNewsRecallService 的构造器。 */
+    public ExplorationRecallChannel(LlmClient llmClient, ObjectMapper mapper, CandidateMerger merger,
+                                    AppProperties appProperties,
+                                    @Qualifier("recommendationBackgroundExecutor") Executor executor) {
+        this(llmClient, mapper, merger, appProperties, executor, null);
     }
 
     @Override public RecallSource source() { return RecallSource.EXPLORATION; }
@@ -73,6 +85,12 @@ public class ExplorationRecallChannel implements RecallChannel {
                 refreshScheduled);
         if (topics.isEmpty()) return List.of();
         List<CandidateNews> candidates = new ArrayList<>();
+        int poolTopicMatched = 0;
+        int apiRawHits = 0;
+        int apiAccepted = 0;
+        int categoryRejected = 0;
+        int existingTopicRejected = 0;
+        // 当前池匹配保留为低延迟兜底。
         for (NewsItemDto news : context.currentNewsPool()) {
             if (!context.matchesSelectedCategory(news)) continue;
             for (int topicIndex = 0; topicIndex < topics.size(); topicIndex++) {
@@ -82,13 +100,56 @@ public class ExplorationRecallChannel implements RecallChannel {
                 double score = Math.max(0.0, 0.78 * match + 0.22 * (1.0 - topicIndex /
                         (double) Math.max(1, topics.size())));
                 candidates.add(CandidateNews.recalled(news, source(), score, topic));
+                poolTopicMatched++;
             }
         }
-        return merger.merge(candidates).stream()
+
+        // LLM（或本地兜底）生成的探索主题分别检索新闻 API，形成真正独立的探索候选池。
+        if (topicNewsRecallService != null) {
+            List<TopicNewsRecallService.TopicQuery> queries = new ArrayList<>();
+            for (int index = 0; index < topics.size(); index++) {
+                double topicWeight = 1.0 - 0.20 * index / (double) Math.max(1, topics.size());
+                queries.add(new TopicNewsRecallService.TopicQuery(topics.get(index), topicWeight));
+            }
+            List<TopicNewsRecallService.TopicHit> hits = topicNewsRecallService.search(source(), queries);
+            apiRawHits = hits.size();
+            for (TopicNewsRecallService.TopicHit hit : hits) {
+                if (!context.matchesSelectedCategory(hit.news())) {
+                    categoryRejected++;
+                    continue;
+                }
+                // 探索主题在生成与校验阶段已经排除了已有兴趣。这里不能再根据新闻的宽泛
+                // semanticTag 排除，否则“半导体设备”返回“芯片”新闻时会被错误清空。
+                if (isExistingTopic(hit.topic(), context)) {
+                    existingTopicRejected++;
+                    continue;
+                }
+                double lexicalEvidence = Math.max(0.55, match(hit.news(), hit.topic()));
+                double score = 0.65 * lexicalEvidence + 0.20 * clamp(hit.providerRank())
+                        + 0.15 * clamp(hit.topicWeight());
+                CandidateNews candidate = CandidateNews.recalled(hit.news(), source(), score, hit.topic());
+                candidate.providerRankScore(hit.providerRank());
+                candidates.add(candidate);
+                apiAccepted++;
+            }
+        }
+
+        int noveltyFallback = 0;
+        if (candidates.isEmpty()) {
+            List<CandidateNews> fallback = novelCurrentPoolCandidates(context);
+            candidates.addAll(fallback);
+            noveltyFallback = fallback.size();
+        }
+        List<CandidateNews> result = merger.merge(candidates).stream()
                 .sorted((left, right) -> Double.compare(
                         right.sourceScores().getOrDefault(source(), 0.0),
                         left.sourceScores().getOrDefault(source(), 0.0)))
                 .limit(Math.max(1, properties.getExplorationRecallLimit())).toList();
+        log.info("EXPLORATION_RECALL userId={} category={} topics={} poolTopicMatched={} apiRawHits={} "
+                        + "apiAccepted={} categoryRejected={} existingTopicRejected={} noveltyFallback={} final={}",
+                context.userId(), context.selectedCategory(), topics, poolTopicMatched, apiRawHits, apiAccepted,
+                categoryRejected, existingTopicRejected, noveltyFallback, result.size());
+        return result;
     }
 
     @Override
@@ -98,9 +159,11 @@ public class ExplorationRecallChannel implements RecallChannel {
                 .map(topic -> new ChannelTraceInput.TraceSignal(topic, context.selectedCategory(), 1.0)).toList();
         String reason = "";
         if (topics.isEmpty()) reason = "没有有效探索主题（缓存未就绪且本地主题不可用）";
-        else if (candidates == null || candidates.isEmpty()) reason = "探索主题存在，但当前候选池没有匹配新闻";
+        else if (candidates == null || candidates.isEmpty()) reason = "探索主题存在，但新闻 API 与当前候选池均未召回匹配新闻";
         return new ChannelTraceInput("EXPLORATION_TOPICS", topics, 0,
-                context.currentNewsPool().size(), resolution.source(), reason);
+                context.currentNewsPool().size() + (candidates == null ? 0 : candidates.size()),
+                resolution.source() + (properties.isTopicApiEnabled() ? "+NEWS_API+CURRENT_POOL" : "+CURRENT_POOL"),
+                reason);
     }
 
     private TopicResolution cachedOrFallbackTopics(RecallContext context) {
@@ -174,6 +237,36 @@ public class ExplorationRecallChannel implements RecallChannel {
                         && (tag.equals(interest) || tag.contains(interest) || interest.contains(tag)));
     }
 
+    private boolean isExistingTopic(String topic, RecallContext context) {
+        String value = normalized(topic);
+        if (value.isBlank()) return true;
+        return context.recentInterestScores().keySet().stream().map(this::normalized)
+                .anyMatch(interest -> !interest.isBlank()
+                        && (value.equals(interest) || value.contains(interest) || interest.contains(value)));
+    }
+
+    /**
+     * 主题接口暂时无结果时，从当前分类池选择用户尚未覆盖的具体主题。
+     * 这是 Explore 的可解释降级路径，不依赖随机新闻，也不会重复已有兴趣标签。
+     */
+    private List<CandidateNews> novelCurrentPoolCandidates(RecallContext context) {
+        int limit = Math.min(3, Math.max(1, properties.getExplorationRecallLimit()));
+        List<CandidateNews> result = new ArrayList<>();
+        for (int index = 0; index < context.currentNewsPool().size(); index++) {
+            NewsItemDto news = context.currentNewsPool().get(index);
+            if (!context.matchesSelectedCategory(news) || isExistingInterest(news, context)) continue;
+            String topic = news.semanticTag() == null ? "" : news.semanticTag().trim();
+            if (topic.isBlank() || GENERAL_TOPICS.contains(topic)) continue;
+            double providerRank = 1.0 - index / (double) Math.max(1, context.currentNewsPool().size());
+            double score = Math.max(0.62, 0.84 - index * 0.025);
+            CandidateNews candidate = CandidateNews.recalled(news, source(), score, topic);
+            candidate.providerRankScore(providerRank);
+            result.add(candidate);
+            if (result.size() >= limit) break;
+        }
+        return List.copyOf(result);
+    }
+
     private double match(NewsItemDto news, String topic) {
         String needle = normalized(topic);
         if (needle.isBlank()) return 0.0;
@@ -199,6 +292,8 @@ public class ExplorationRecallChannel implements RecallChannel {
     private String normalized(String value) {
         return value == null ? "" : value.toLowerCase(Locale.ROOT).replaceAll("[\\s\\p{P}]+", "");
     }
+
+    private double clamp(double value) { return Math.max(0.0, Math.min(1.0, value)); }
 
     void putCachedTopics(Long userId, String category, List<String> topics) {
         topicCache.put(new TopicKey(userId, category), new TopicSnapshot(List.copyOf(topics), Instant.now(), "CACHE"));

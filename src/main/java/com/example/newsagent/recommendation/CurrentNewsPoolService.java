@@ -5,6 +5,7 @@ import com.example.newsagent.dto.NewsItemDto;
 import com.example.newsagent.service.NewsService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 
 import java.time.Duration;
@@ -22,12 +23,14 @@ public class CurrentNewsPoolService {
 
     private final NewsSearchCacheService searchService;
     private final AppProperties.Recall properties;
+    private final AppProperties.NewsResilience resilienceProperties;
     private final ConcurrentHashMap<PoolKey, PoolSnapshot> snapshots = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<PoolKey, Object> locks = new ConcurrentHashMap<>();
 
     public CurrentNewsPoolService(NewsSearchCacheService searchService, AppProperties appProperties) {
         this.searchService = searchService;
         this.properties = appProperties.getRecommendation().getRecall();
+        this.resilienceProperties = appProperties.getNewsResilience();
     }
 
     public List<NewsItemDto> currentPool() {
@@ -47,7 +50,7 @@ public class CurrentNewsPoolService {
         int selectedBatch = NewsService.normalizeBatch(batch);
         PoolKey key = new PoolKey(selected, selectedBatch);
         PoolSnapshot current = snapshots.get(key);
-        if (!expired(current)) {
+        if (!refresh && !expired(current)) {
             log.info("CURRENT_NEWS_POOL category={} batch={} cacheHit=true poolSize={} providerLatencyMs=0",
                     selected, selectedBatch, current.items().size());
             return new PoolLoadResult(current.items(), true, 0);
@@ -56,7 +59,7 @@ public class CurrentNewsPoolService {
         try {
             synchronized (lock) {
                 current = snapshots.get(key);
-                if (!expired(current)) {
+                if (!refresh && !expired(current)) {
                     log.info("CURRENT_NEWS_POOL category={} batch={} cacheHit=true poolSize={} providerLatencyMs=0",
                             selected, selectedBatch, current.items().size());
                     return new PoolLoadResult(current.items(), true, 0);
@@ -67,6 +70,15 @@ public class CurrentNewsPoolService {
                     items = List.copyOf(load(selected, selectedBatch, refresh));
                 } catch (RuntimeException failure) {
                     long providerLatencyMs = elapsedMillis(started);
+                    if (usableStale(current)) {
+                        long ageSeconds = Math.max(0,
+                                Duration.between(current.createdAt(), Instant.now()).toSeconds());
+                        log.warn("CURRENT_NEWS_POOL category={} batch={} fallback=STALE_POOL poolSize={} "
+                                        + "ageSeconds={} providerLatencyMs={} providerErrorClass={} providerError={}",
+                                selected, selectedBatch, current.items().size(), ageSeconds, providerLatencyMs,
+                                failure.getClass().getSimpleName(), safeMessage(failure));
+                        return new PoolLoadResult(current.items(), true, providerLatencyMs);
+                    }
                     log.error("CURRENT_NEWS_POOL category={} batch={} cacheHit=false poolSize=0 "
                                     + "providerLatencyMs={} providerErrorClass={} providerError={}",
                             selected, selectedBatch, providerLatencyMs, failure.getClass().getSimpleName(),
@@ -132,10 +144,25 @@ public class CurrentNewsPoolService {
         locks.clear();
     }
 
+    @EventListener
+    public void onNewsTagsEnriched(NewsTagsEnrichedEvent event) {
+        int cleared = snapshots.size();
+        snapshots.clear();
+        log.info("CURRENT_NEWS_POOL_INVALIDATED reason=TAG_ENRICHED query={} page={} enriched={} cleared={}",
+                event.query(), event.page(), event.enrichedCount(), cleared);
+    }
+
     private boolean expired(PoolSnapshot value) {
         return value == null || value.items().isEmpty()
                 || Duration.between(value.createdAt(), Instant.now()).toSeconds()
                 >= Math.max(1, properties.getCurrentPoolTtlSeconds());
+    }
+
+    private boolean usableStale(PoolSnapshot value) {
+        if (!resilienceProperties.isEnabled() || !resilienceProperties.isStaleCacheEnabled()
+                || value == null || value.items().isEmpty()) return false;
+        long ageSeconds = Duration.between(value.createdAt(), Instant.now()).toSeconds();
+        return ageSeconds <= Math.max(1, resilienceProperties.getStaleMaxAgeSeconds());
     }
 
     private void evictExpired() {

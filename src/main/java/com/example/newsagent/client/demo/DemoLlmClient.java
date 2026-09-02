@@ -23,6 +23,7 @@ public class DemoLlmClient implements LlmClient {
 
     @Override
     public ChatResponse chat(List<ChatMessage> messages, JsonNode toolDefinitions) {
+        if (hasTool(toolDefinitions, "ReadFeedContext")) return feedAgentChat(messages);
         List<ChatMessage> tools = messages.stream().filter(m -> "tool".equals(m.role())).toList();
         if (tools.isEmpty()) return call("ReadUserHistory", JsonNodeFactory.instance.objectNode());
 
@@ -67,6 +68,47 @@ public class DemoLlmClient implements LlmClient {
         return new ChatResponse(finalText(messages, "未推荐", "无", "演示流程已安全停止"), List.of());
     }
 
+    private ChatResponse feedAgentChat(List<ChatMessage> messages) {
+        List<ChatMessage> tools = messages.stream().filter(m -> "tool".equals(m.role())).toList();
+        if (tools.isEmpty()) return call("ReadFeedContext", JsonNodeFactory.instance.objectNode());
+        ChatMessage last = tools.get(tools.size() - 1);
+        if ("ReadFeedContext".equals(last.toolName())) {
+            JsonNode context = parse(last.content());
+            boolean hasInterest = context.path("recentInterests").isArray()
+                    && !context.path("recentInterests").isEmpty();
+            String strategy = hasInterest ? "INTEREST_FOCUSED" : "FRESHNESS_FOCUSED";
+            ObjectNode args = JsonNodeFactory.instance.objectNode().put("strategy", strategy);
+            var channels = args.putArray("focusChannels");
+            if (hasInterest) channels.add("RECENT_INTEREST").add("SEMANTIC");
+            else channels.add("HOT_FRESH").add("EXPLORATION");
+            return call("InspectFeedCandidates", args);
+        }
+        if ("InspectFeedCandidates".equals(last.toolName())) {
+            JsonNode inspection = parse(last.content());
+            JsonNode feedContext = findTool(messages, "ReadFeedContext");
+            int headSize = Math.max(1, feedContext.path("headSize").asInt(6));
+            ObjectNode args = JsonNodeFactory.instance.objectNode()
+                    .put("strategy", inspection.path("strategy").asText("BALANCED"))
+                    .put("reason", "演示Agent根据用户兴趣、召回通道和多样性选择真实候选");
+            var ids = args.putArray("candidateIds");
+            int count = 0;
+            for (JsonNode candidate : inspection.path("candidates")) {
+                if (count++ >= headSize) break;
+                ids.add(candidate.path("candidateId").asText());
+            }
+            return call("FinalizeFeed", args);
+        }
+        return new ChatResponse("Feed Agent演示决策完成", List.of());
+    }
+
+    private boolean hasTool(JsonNode definitions, String name) {
+        if (definitions == null || !definitions.isArray()) return false;
+        for (JsonNode definition : definitions) {
+            if (name.equals(definition.path("function").path("name").asText())) return true;
+        }
+        return false;
+    }
+
     private ChatResponse call(String name, JsonNode arguments) {
         return new ChatResponse(null, List.of(new ToolCall("demo-" + UUID.randomUUID(), name, arguments)));
     }
@@ -109,6 +151,9 @@ public class DemoLlmClient implements LlmClient {
 
     @Override
     public String complete(String systemPrompt, String userPrompt) {
+        if (systemPrompt != null && systemPrompt.contains("RAG_LLM_RERANK_V1")) {
+            return ragRerankResponse(userPrompt);
+        }
         if (systemPrompt != null && systemPrompt.contains("NEWS_SEMANTIC_TAGGING_V2_")) {
             return semanticTagResponse(userPrompt);
         }
@@ -127,6 +172,18 @@ public class DemoLlmClient implements LlmClient {
             return "当前文章与历史阅读在主题和产业逻辑上存在可解释关联；证据来自检索到的历史 Chunk，而非模型常识。";
         }
         return "根据检索证据可知：" + evidence;
+    }
+
+    private String ragRerankResponse(String userPrompt) {
+        JsonNode request = parse(userPrompt);
+        ObjectNode response = mapper.createObjectNode();
+        var items = response.putArray("items");
+        for (JsonNode candidate : request.path("candidates")) {
+            items.addObject().put("id", candidate.path("id").asText())
+                    .put("score", Math.max(0.0, Math.min(1.0,
+                            candidate.path("baseScore").asDouble(0.0))));
+        }
+        return response.toString();
     }
 
     private String semanticTagResponse(String userPrompt) {

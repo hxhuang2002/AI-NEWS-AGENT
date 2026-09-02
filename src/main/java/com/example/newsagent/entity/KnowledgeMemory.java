@@ -31,11 +31,20 @@ public class KnowledgeMemory {
     private String sourceUrl;
     @Column(nullable = false, length = 32)
     private String contentSource;
+    @Column(length = 64)
+    private String contentHash;
+    private Integer readCount = 1;
 
     protected KnowledgeMemory() { }
 
     public KnowledgeMemory(Long userId, String docName, String semanticTag, String broadCategory,
                            String textContent, List<Double> vector, String sourceUrl, String contentSource) {
+        this(userId, docName, semanticTag, broadCategory, textContent, vector, sourceUrl, contentSource, "");
+    }
+
+    public KnowledgeMemory(Long userId, String docName, String semanticTag, String broadCategory,
+                           String textContent, List<Double> vector, String sourceUrl, String contentSource,
+                           String contentHash) {
         this.userId = userId;
         this.docName = docName;
         this.semanticTag = semanticTag;
@@ -44,7 +53,27 @@ public class KnowledgeMemory {
         this.vector = vector;
         this.sourceUrl = sourceUrl;
         this.contentSource = contentSource;
+        this.contentHash = contentHash == null ? "" : contentHash;
+        this.readCount = 1;
         this.timestamp = LocalDateTime.now();
+    }
+
+    public void refreshRead(String docName, String semanticTag, String broadCategory,
+                            String textContent, List<Double> vector, String contentSource,
+                            String contentHash, boolean incrementReadCount) {
+        this.docName = docName;
+        this.semanticTag = semanticTag;
+        this.broadCategory = broadCategory;
+        this.textContent = textContent;
+        if (vector != null && !vector.isEmpty()) this.vector = List.copyOf(vector);
+        this.contentSource = contentSource;
+        this.contentHash = contentHash == null ? "" : contentHash;
+        this.readCount = getReadCount() + (incrementReadCount ? 1 : 0);
+        if (incrementReadCount) this.timestamp = LocalDateTime.now();
+    }
+
+    public void keepAtLeastReadCount(int value) {
+        this.readCount = Math.max(getReadCount(), Math.max(1, value));
     }
 
     public Long getId() { return id; }
@@ -57,4 +86,6 @@ public class KnowledgeMemory {
     public LocalDateTime getTimestamp() { return timestamp; }
     public String getSourceUrl() { return sourceUrl; }
     public String getContentSource() { return contentSource; }
+    public String getContentHash() { return contentHash == null ? "" : contentHash; }
+    public int getReadCount() { return readCount == null || readCount < 1 ? 1 : readCount; }
 }

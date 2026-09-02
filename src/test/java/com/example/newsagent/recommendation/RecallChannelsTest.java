@@ -38,6 +38,27 @@ class RecallChannelsTest {
     }
 
     @Test
+    void recentInterestIndependentlySearchesNewsApiForTopInterest() {
+        TopicNewsRecallService topicRecall = mock(TopicNewsRecallService.class);
+        NewsItemDto apiCandidate = news("AI Agent进入制造业", "科技", "AI Agent");
+        when(topicRecall.search(eq(RecallSource.RECENT_INTEREST), anyList())).thenReturn(List.of(
+                new TopicNewsRecallService.TopicHit(apiCandidate, "AI Agent", 1.0, 1.0)));
+        RecallContext context = context("科技", Map.of("AI Agent", 1.0), List.of(), List.of());
+
+        List<CandidateNews> result = new RecentInterestRecallChannel(merger, appProperties, topicRecall)
+                .recall(context);
+
+        assertThat(result).singleElement().satisfies(candidate -> {
+            assertThat(candidate.news()).isEqualTo(apiCandidate);
+            assertThat(candidate.matchedInterests()).contains("AI Agent");
+            assertThat(candidate.recallSources()).contains(RecallSource.RECENT_INTEREST);
+            assertThat(candidate.providerRankScore()).isEqualTo(1.0);
+        });
+        verify(topicRecall).search(eq(RecallSource.RECENT_INTEREST), argThat(topics ->
+                topics.size() == 1 && topics.get(0).topic().equals("AI Agent")));
+    }
+
+    @Test
     void semanticRecallUsesCachedCurrentCandidateVectorsWithoutSynchronousEmbedding() {
         CandidateVectorService vectors = mock(CandidateVectorService.class);
         NewsItemDto close = news("语义接近", "科技", "AI Agent");
@@ -69,6 +90,76 @@ class RecallChannelsTest {
         assertThat(result).singleElement().satisfies(item ->
                 assertThat(item.recallSources()).contains(RecallSource.EXPLORATION));
         verifyNoInteractions(llm);
+    }
+
+    @Test
+    void explorationIndependentlySearchesNewsApiForLlmTopic() {
+        LlmClient llm = mock(LlmClient.class);
+        TopicNewsRecallService topicRecall = mock(TopicNewsRecallService.class);
+        Executor doNotRunBackground = command -> { };
+        ExplorationRecallChannel channel = new ExplorationRecallChannel(llm, new ObjectMapper(), merger,
+                appProperties, doNotRunBackground, topicRecall);
+        NewsItemDto apiCandidate = news("机器人走进仓储物流", "科技", "机器人");
+        when(topicRecall.search(eq(RecallSource.EXPLORATION), anyList())).thenReturn(List.of(
+                new TopicNewsRecallService.TopicHit(apiCandidate, "机器人", 1.0, 1.0)));
+        RecallContext context = context("科技", Map.of("AI Agent", 1.0), List.of(), List.of());
+        channel.putCachedTopics(1L, "科技", List.of("机器人"));
+
+        List<CandidateNews> result = channel.recall(context);
+
+        assertThat(result).singleElement().satisfies(candidate -> {
+            assertThat(candidate.news()).isEqualTo(apiCandidate);
+            assertThat(candidate.matchedInterests()).contains("机器人");
+            assertThat(candidate.recallSources()).contains(RecallSource.EXPLORATION);
+            assertThat(candidate.providerRankScore()).isEqualTo(1.0);
+        });
+        verify(topicRecall).search(eq(RecallSource.EXPLORATION), argThat(topics ->
+                topics.size() == 1 && topics.get(0).topic().equals("机器人")));
+        verifyNoInteractions(llm);
+    }
+
+    @Test
+    void explorationKeepsNovelApiTopicWhenReturnedTagOverlapsExistingInterest() {
+        LlmClient llm = mock(LlmClient.class);
+        TopicNewsRecallService topicRecall = mock(TopicNewsRecallService.class);
+        Executor doNotRunBackground = command -> { };
+        ExplorationRecallChannel channel = new ExplorationRecallChannel(llm, new ObjectMapper(), merger,
+                appProperties, doNotRunBackground, topicRecall);
+        NewsItemDto apiCandidate = news("半导体设备国产化提速", "科技", "芯片");
+        when(topicRecall.search(eq(RecallSource.EXPLORATION), anyList())).thenReturn(List.of(
+                new TopicNewsRecallService.TopicHit(apiCandidate, "半导体设备", 1.0, 0.9)));
+        RecallContext context = context("科技", Map.of("芯片", 1.0), List.of(), List.of());
+        channel.putCachedTopics(1L, "科技", List.of("半导体设备"));
+
+        List<CandidateNews> result = channel.recall(context);
+
+        assertThat(result).singleElement().satisfies(candidate -> {
+            assertThat(candidate.news()).isEqualTo(apiCandidate);
+            assertThat(candidate.matchedInterests()).contains("半导体设备");
+            assertThat(candidate.recallSources()).contains(RecallSource.EXPLORATION);
+        });
+    }
+
+    @Test
+    void explorationFallsBackToUnseenCurrentPoolTopicWhenTopicApiIsEmpty() {
+        LlmClient llm = mock(LlmClient.class);
+        TopicNewsRecallService topicRecall = mock(TopicNewsRecallService.class);
+        when(topicRecall.search(eq(RecallSource.EXPLORATION), anyList())).thenReturn(List.of());
+        Executor doNotRunBackground = command -> { };
+        ExplorationRecallChannel channel = new ExplorationRecallChannel(llm, new ObjectMapper(), merger,
+                appProperties, doNotRunBackground, topicRecall);
+        NewsItemDto existing = news("AI Agent工作流", "科技", "AI Agent");
+        NewsItemDto unseen = news("智能汽车产业链升级", "科技", "智能汽车");
+        RecallContext context = context("科技", Map.of("AI Agent", 1.0), List.of(), List.of(existing, unseen));
+        channel.putCachedTopics(1L, "科技", List.of("机器人"));
+
+        List<CandidateNews> result = channel.recall(context);
+
+        assertThat(result).singleElement().satisfies(candidate -> {
+            assertThat(candidate.news()).isEqualTo(unseen);
+            assertThat(candidate.matchedInterests()).contains("智能汽车");
+            assertThat(candidate.recallSources()).contains(RecallSource.EXPLORATION);
+        });
     }
 
     @Test

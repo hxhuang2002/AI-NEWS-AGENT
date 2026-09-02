@@ -10,5 +10,13 @@ public record NewsFeedResult(
         List<CandidateNews> personalized,
         MultiRecallResult recall,
         int naturalCount,
-        long totalLatencyMillis
-) { }
+        long totalLatencyMillis,
+        FeedAgentDecision feedAgentDecision
+) {
+    public NewsFeedResult(List<NewsItemDto> items, List<FeedItem> metadata,
+                          List<CandidateNews> personalized, MultiRecallResult recall,
+                          int naturalCount, long totalLatencyMillis) {
+        this(items, metadata, personalized, recall, naturalCount, totalLatencyMillis,
+                FeedAgentDecision.disabled());
+    }
+}

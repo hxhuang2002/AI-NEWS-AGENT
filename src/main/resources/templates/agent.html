@@ -1,11 +1,21 @@
 <!DOCTYPE html>
-<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AI Agent · Neural News</title><link rel="stylesheet" th:href="@{/css/app.css}"></head>
+<html lang="zh-CN" xmlns:th="http://www.thymeleaf.org"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="_csrf" th:content="${_csrf.token}"><meta name="_csrf_header" th:content="${_csrf.headerName}"><title>AI Agent · Neural News</title><link rel="stylesheet" th:href="@{/css/app.css}"></head>
 <body><div th:replace="~{fragments/nav :: nav}"></div><main class="page-shell">
     <header class="page-header agent-hero"><div><span class="kicker">AUDITABLE AUTONOMY</span><h1>AI Agent 控制台</h1><p>原生 Tool Calling · 4 个职责分离工具 · 最大 6 步 · Observation 回注</p></div><div class="header-actions"><a class="btn secondary" th:href="@{/recommendation/recall(scope='AGENT')}">查看召回</a><form th:action="@{/agent/run}" method="post"><button class="btn primary glow" type="submit" th:disabled="${running}">运行一次 AI Agent</button></form></div></header>
     <div class="alert" th:if="${agentMessage}" th:classappend="${agentStatus == 'SUCCESS'} ? 'success' : 'warning'"><strong th:text="${agentStatus}">状态</strong><span th:text="${agentMessage}">消息</span><a th:if="${runId}" th:href="@{/agent/traces(runId=${runId})}">查看本次 Trace</a></div>
     <section class="agent-flow panel"><div class="flow-step"><b>01</b><span>ReadUserHistory</span><small>近期阅读 + 负向偏好</small></div><i>→</i><div class="flow-step"><b>02</b><span>SearchMemory</span><small>长期语义记忆</small></div><i>→</i><div class="flow-step"><b>03</b><span>SearchNews</span><small>真实候选，无副作用</small></div><i>→</i><div class="flow-step"><b>04</b><span>SendNotification</span><small>策略检查后写站内通知</small></div></section>
+    <section class="panel agent-search-panel" id="agentKnowledgeSearch">
+        <div class="section-head"><div><span class="kicker">MEMORY + LIVE NEWS</span><h2>跨文章记忆与实时新闻联合检索</h2><p class="muted">历史侧检索你已阅读并建立索引的文章；实时侧调用新闻源，两路独立失败降级。</p></div><span class="status-pill ok">可溯源证据</span></div>
+        <form id="agentSearchForm" class="agent-search-form"><input id="agentSearchQuery" name="query" maxlength="120" autocomplete="off" placeholder="例如：最近有哪些新华社发布的人工智能新闻？" required><button class="btn primary" type="submit">联合检索</button></form>
+        <div class="search-examples"><span>试试：</span><button type="button" data-search-example="AI Agent 有哪些新的应用进展？">AI Agent应用</button><button type="button" data-search-example="最近有哪些人工智能新闻？">近期人工智能</button></div>
+        <div id="agentSearchStatus" class="api-status" aria-live="polite"></div>
+        <div id="agentSearchResults" class="agent-search-results" hidden>
+            <section class="search-result-column"><div class="search-result-head"><div><span class="kicker">LONG-TERM MEMORY</span><h3>历史阅读证据</h3></div><span id="memoryResultCount" class="result-count">0</span></div><div id="memorySearchMessage" class="muted search-channel-message"></div><div id="memorySearchResults" class="search-result-list"></div></section>
+            <section class="search-result-column live"><div class="search-result-head"><div><span class="kicker">LIVE PROVIDER</span><h3>实时新闻结果</h3></div><span id="liveResultCount" class="result-count">0</span></div><div id="liveSearchMessage" class="muted search-channel-message"></div><div id="liveSearchResults" class="search-result-list"></div></section>
+        </div>
+    </section>
     <section class="dashboard-grid">
         <div class="panel span-2"><div class="section-head"><div><span class="kicker">LATEST DECISION</span><h2>最近结构化决策</h2></div><a th:href="@{/recommendation/explanation}">完整解释</a></div><pre class="decision-block" th:if="${latestDecision}" th:text="${latestDecision.content}"></pre><div class="empty" th:unless="${latestDecision}">尚未运行 Agent</div></div>
         <div class="panel"><div class="section-head"><div><span class="kicker">TRACE SNAPSHOT</span><h2>最近执行轨迹</h2></div><a th:href="@{/agent/traces}">全部</a></div><div class="mini-list"><div class="trace-mini" th:each="trace : ${recentTraces}"><span th:class="${trace.success} ? 'trace-ok' : 'trace-fail'"></span><div><strong th:text="${trace.toolName}">Tool</strong><small><span th:text="${trace.latencyMs}">0</span> ms · <span th:text="${trace.timestamp}">时间</span></small></div></div></div></div>
     </section>
-</main></body></html>
+</main><script th:src="@{/js/agent-search.js}"></script></body></html>

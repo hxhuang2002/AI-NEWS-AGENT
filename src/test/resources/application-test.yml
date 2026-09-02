@@ -9,6 +9,12 @@ spring:
     open-in-view: false
 
 app:
+  recommendation:
+    feed-agent:
+      enabled: false
+    # Spring Web 集成测试使用固定候选池；独立主题 API 召回由专门的单元测试覆盖。
+    recall:
+      topic-api-enabled: false
   agent:
     cooldown-minutes: 0
     scheduler-enabled: false
@@ -18,6 +24,8 @@ app:
     quiet-end: "00:00"
   rag:
     article-qa-min-similarity: -1.0
+    async-index-enabled: false
+    first-query-wait-millis: 0
 
 logging:
   level:

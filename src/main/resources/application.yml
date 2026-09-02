@@ -25,6 +25,20 @@ app:
     max-daily-notifications: 5
     quiet-start: "00:00"
     quiet-end: "08:00"
+  # 外部新闻源韧性：关闭总开关即可恢复为原来的单次直连行为。
+  news-resilience:
+    enabled: ${NEWS_RESILIENCE_ENABLED:true}
+    max-retries: 1
+    initial-backoff-millis: 250
+    backoff-multiplier: 2.0
+    jitter-factor: 0.20
+    connect-timeout-millis: 1500
+    read-timeout-millis: 3000
+    failure-threshold: 5
+    open-duration-seconds: 30
+    stale-cache-enabled: true
+    stale-max-age-seconds: 3600
+    database-fallback-enabled: true
   rag:
     chunk-size: 600
     chunk-overlap: 100
@@ -36,6 +50,32 @@ app:
     related-memory-top-k: 3
     related-memory-min-similarity: 0.55
     memory-trigger-similarity: 0.62
+    # Hybrid RAG: dense semantics + BM25 + article metadata, fused by weighted RRF.
+    hybrid-enabled: true
+    channel-candidate-limit: 24
+    semantic-candidate-min-similarity: 0.05
+    bm25-k1: 1.2
+    bm25-b: 0.75
+    metadata-recency-half-life-days: 30
+    rrf-k: 60
+    semantic-rrf-weight: 1.0
+    keyword-rrf-weight: 0.9
+    metadata-rrf-weight: 0.7
+    final-semantic-weight: 0.50
+    final-keyword-weight: 0.20
+    final-metadata-weight: 0.10
+    final-rrf-weight: 0.20
+    rerank-enabled: true
+    rerank-candidate-limit: 8
+    rerank-blend: 0.20
+    rerank-text-limit: 700
+    # 详情页只记录轻量打开事件；有效阅读或 AI 操作才异步建立向量索引。
+    index-on-open: false
+    async-index-enabled: true
+    engagement-min-seconds: 30
+    engagement-min-scroll-percent: 60
+    first-query-wait-millis: 1500
+    read-session-dedup-minutes: 5
   tagging:
     enabled: true
     batch-size: 12
@@ -44,6 +84,16 @@ app:
     timeout-millis: 4000
     max-description-length: 320
   recommendation:
+    # 关闭时完全使用原推荐链路；开启后仅刷新/换一批请求进入受约束 Feed Agent。
+    feed-agent:
+      enabled: ${FEED_AGENT_ENABLED:false}
+      refresh-only: true
+      max-steps: 4
+      timeout-millis: 3000
+      head-size: 6
+      executor-core-size: 1
+      executor-max-size: 2
+      executor-queue-capacity: 16
     recall:
       enabled: true
       recent-memory-limit: 20
@@ -53,9 +103,15 @@ app:
       recent-half-life-hours: 168
       semantic-top-k: 10
       semantic-min-similarity: 0.25
-      current-pool-size: 40
+      current-pool-size: 20
       current-pool-ttl-seconds: 300
       news-search-ttl-seconds: 180
+      # Recent/Explore 独立按主题检索新闻 API；可用环境变量一键关闭并回到原候选池匹配。
+      topic-api-enabled: ${RECALL_TOPIC_API_ENABLED:true}
+      topic-api-limit: 3
+      topic-api-timeout-millis: 1800
+      topic-api-executor-size: 6
+      topic-api-queue-capacity: 32
       exploration-topic-count: 4
       exploration-recall-limit: 8
       exploration-ttl-minutes: 30
@@ -71,8 +127,8 @@ app:
       exposure-window-minutes: 30
       exposure-penalty-weight: 0.12
       vector-warmup-limit: 6
-      channel-timeout-millis: 1000
-      overall-timeout-millis: 1500
+      channel-timeout-millis: 2500
+      overall-timeout-millis: 3000
       executor-core-size: 4
       executor-max-size: 4
       executor-queue-capacity: 32

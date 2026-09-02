@@ -12,4 +12,5 @@ public interface ArticleCacheRepository extends JpaRepository<ArticleCache, Long
     List<ArticleCache> findAllByUrlIn(Collection<String> urls);
     List<ArticleCache> findTop20ByOrderByPublishTimeDesc();
     List<ArticleCache> findTop20ByBroadCategoryOrderByPublishTimeDesc(String broadCategory);
+    List<ArticleCache> findTop100ByOrderByPublishTimeDesc();
 }

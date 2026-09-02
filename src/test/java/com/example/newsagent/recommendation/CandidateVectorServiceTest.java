@@ -73,4 +73,20 @@ class CandidateVectorServiceTest {
         verifyNoInteractions(embedding);
         verify(repository, times(1)).findAllByUrlIn(List.of(news.url()));
     }
+
+    @Test
+    void warmUpDoesNotInsertArticleWhenNewsCacheIsNotCommittedYet() {
+        ArticleCacheRepository repository = mock(ArticleCacheRepository.class);
+        EmbeddingClient embedding = mock(EmbeddingClient.class);
+        NewsItemDto news = new NewsItemDto("并发候选", "摘要", "", "科技", "AI Agent",
+                "https://example.test/not-committed", "测试", LocalDateTime.now(), "REMOTE_DESCRIPTION");
+        when(repository.findByUrl(news.url())).thenReturn(Optional.empty());
+        CandidateVectorService service = new CandidateVectorService(repository, embedding,
+                new ArticleCacheMutationCoordinator(), Runnable::run, new com.example.newsagent.config.AppProperties());
+
+        assertThat(service.vectorFor(news)).isEmpty();
+
+        verifyNoInteractions(embedding);
+        verify(repository, never()).save(any());
+    }
 }

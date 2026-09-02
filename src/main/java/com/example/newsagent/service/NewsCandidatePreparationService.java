@@ -2,11 +2,12 @@ package com.example.newsagent.service;
 
 import com.example.newsagent.dto.NewsItemDto;
 import com.example.newsagent.entity.ArticleCache;
+import com.example.newsagent.recommendation.ArticleCacheMutationCoordinator;
 import com.example.newsagent.repository.ArticleCacheRepository;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -26,16 +27,25 @@ public class NewsCandidatePreparationService {
     private final ArticleCacheRepository repository;
     private final ArticleContentService contentService;
     private final SemanticTagService semanticTagService;
+    private final ArticleCacheMutationCoordinator mutationCoordinator;
+
+    @Autowired
+    public NewsCandidatePreparationService(ArticleCacheRepository repository,
+                                           ArticleContentService contentService,
+                                           SemanticTagService semanticTagService,
+                                           ArticleCacheMutationCoordinator mutationCoordinator) {
+        this.repository = repository;
+        this.contentService = contentService;
+        this.semanticTagService = semanticTagService;
+        this.mutationCoordinator = mutationCoordinator;
+    }
 
     public NewsCandidatePreparationService(ArticleCacheRepository repository,
                                            ArticleContentService contentService,
                                            SemanticTagService semanticTagService) {
-        this.repository = repository;
-        this.contentService = contentService;
-        this.semanticTagService = semanticTagService;
+        this(repository, contentService, semanticTagService, new ArticleCacheMutationCoordinator());
     }
 
-    @Transactional
     public List<NewsItemDto> prepare(List<NewsItemDto> fetched) {
         List<NewsItemDto> distinct = distinctByUrlOrTitle(fetched);
         if (distinct.isEmpty()) return List.of();
@@ -80,7 +90,38 @@ public class NewsCandidatePreparationService {
                 tagging.localFallbackSuccess(), missing, tagging.validatorRejected(), tagging.llmFailures(),
                 String.format(java.util.Locale.ROOT, "%.1f%%", coverage));
 
-        resolved.forEach(this::cacheResolved);
+        persistAll(resolved);
+        return List.copyOf(resolved);
+    }
+
+    /**
+     * 页面快速路径：只复用缓存标签或本地规则，不同步等待远程 LLM。
+     * 缺失标签由 NewsSearchCacheService 在后台调用完整 prepare 补齐。
+     */
+    public List<NewsItemDto> prepareFast(List<NewsItemDto> fetched) {
+        List<NewsItemDto> distinct = distinctByUrlOrTitle(fetched);
+        if (distinct.isEmpty()) return List.of();
+        List<NewsItemDto> prepared = distinct.stream().map(this::withBroadCategory).toList();
+        List<String> urls = prepared.stream().map(NewsItemDto::url)
+                .filter(url -> url != null && !url.isBlank()).distinct().toList();
+        Map<String, ArticleCache> cachedByUrl = new HashMap<>();
+        repository.findAllByUrlIn(urls).forEach(cache -> cachedByUrl.put(cache.getUrl(), cache));
+
+        List<NewsItemDto> resolved = new ArrayList<>(prepared.size());
+        for (NewsItemDto item : prepared) {
+            ArticleCache cached = cachedByUrl.get(item.url());
+            String cachedTag = cached == null ? "" : semanticTagService.canonicalTag(
+                    cached.getSemanticTag(), item.broadCategory(), cached.getTitle(), cached.getDescription());
+            String tag = cachedTag.isBlank() ? semanticTagService.resolveSemanticTag(
+                    item.title(), item.description(), item.content(), item.broadCategory(), item.semanticTag())
+                    : cachedTag;
+            resolved.add(withTag(item, tag));
+        }
+        persistAll(resolved);
+        long missing = resolved.stream().filter(item -> item.semanticTag() == null
+                || item.semanticTag().isBlank()).count();
+        log.info("News fast preparation total={} missing={} backgroundTaggingRequired={}",
+                resolved.size(), missing, missing > 0);
         return List.copyOf(resolved);
     }
 
@@ -114,6 +155,13 @@ public class NewsCandidatePreparationService {
         cache.update(item.title(), item.description(), content, item.broadCategory(), finalTag,
                 item.source(), item.publishTime(), contentSource);
         return repository.save(cache);
+    }
+
+    private void persistAll(List<NewsItemDto> items) {
+        mutationCoordinator.execute(() -> {
+            items.forEach(this::cacheResolved);
+            return null;
+        });
     }
 
     private NewsItemDto withBroadCategory(NewsItemDto item) {

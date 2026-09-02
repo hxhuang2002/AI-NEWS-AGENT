@@ -16,9 +16,13 @@ import com.example.newsagent.repository.RecallChannelTraceRepository;
 import com.example.newsagent.repository.RecallCandidateTraceRepository;
 import com.example.newsagent.repository.RecommendationExposureRepository;
 import com.example.newsagent.repository.UserAccountRepository;
+import com.example.newsagent.repository.UserArticleReadRepository;
 import com.example.newsagent.repository.WebNotificationRepository;
 import com.example.newsagent.recommendation.CurrentNewsPoolService;
+import com.example.newsagent.recommendation.CandidateMerger;
+import com.example.newsagent.recommendation.FeedPageSnapshotService;
 import com.example.newsagent.recommendation.NewsSearchCacheService;
+import com.example.newsagent.recommendation.RecallContextFactory;
 import com.example.newsagent.recommendation.RecommendationExposureTracker;
 import com.example.newsagent.service.ArticleContentService;
 import com.example.newsagent.service.MemoryService;
@@ -36,6 +40,7 @@ import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.jdbc.Sql;
 import org.springframework.test.context.jdbc.SqlConfig;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.mock.web.MockHttpSession;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
@@ -65,6 +70,7 @@ class WebFlowIntegrationTest {
     @Autowired ArticleChunkRepository chunkRepository;
     @Autowired ArticleCacheRepository articleCacheRepository;
     @Autowired KnowledgeMemoryRepository memoryRepository;
+    @Autowired UserArticleReadRepository userArticleReadRepository;
     @Autowired PreferenceService preferenceService;
     @Autowired ToolRegistry toolRegistry;
     @Autowired AgentRunCoordinator coordinator;
@@ -74,6 +80,8 @@ class WebFlowIntegrationTest {
     @Autowired CurrentNewsPoolService currentNewsPoolService;
     @Autowired NewsSearchCacheService newsSearchCacheService;
     @Autowired RecommendationExposureTracker exposureTracker;
+    @Autowired FeedPageSnapshotService feedPageSnapshotService;
+    @Autowired RecallContextFactory recallContextFactory;
     @Autowired RecallRunTraceRepository recallRunRepository;
     @Autowired RecallChannelTraceRepository recallChannelRepository;
     @Autowired RecallCandidateTraceRepository recallCandidateRepository;
@@ -84,6 +92,7 @@ class WebFlowIntegrationTest {
         currentNewsPoolService.clear();
         newsSearchCacheService.clear();
         exposureTracker.clear();
+        feedPageSnapshotService.clear();
         userService.register(PHONE, "secret88", "secret88");
     }
 
@@ -102,11 +111,51 @@ class WebFlowIntegrationTest {
 
     @Test
     @WithMockUser(username = PHONE, roles = "USER")
-    void authenticatedNewsDetailBuildsChunksAndAnswersWithEvidence() throws Exception {
+    void homeAndNewsPagesExposeDirectNewsSearch() throws Exception {
+        mockMvc.perform(get("/"))
+                .andExpect(status().isOk())
+                .andExpect(view().name("index"))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("搜索你想看的新闻")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("action=\"/news/search\"")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("name=\"q\"")));
+
         mockMvc.perform(get("/news"))
                 .andExpect(status().isOk())
                 .andExpect(view().name("news"))
-                .andExpect(content().string(org.hamcrest.Matchers.containsString("开源 AI Agent 进入企业工作流")));
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("DIRECT SEARCH")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("action=\"/news/search\"")));
+    }
+
+    @Test
+    @WithMockUser(username = PHONE, roles = "USER")
+    void directNewsSearchRendersResultsAndReturnsFromDetailToSameQuery() throws Exception {
+        mockMvc.perform(get("/news/search").param("q", "AI Agent"))
+                .andExpect(status().isOk())
+                .andExpect(view().name("news-search"))
+                .andExpect(model().attribute("searchQuery", "AI Agent"))
+                .andExpect(model().attribute("searchCount", 1))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("开源 AI Agent 进入企业工作流")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("returnQuery=AI%20Agent")));
+
+        mockMvc.perform(get("/news/detail")
+                        .param("url", "demo://news/ai-agent")
+                        .param("returnQuery", "AI Agent"))
+                .andExpect(status().isOk())
+                .andExpect(view().name("detail"))
+                .andExpect(model().attribute("returnQuery", "AI Agent"))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("返回搜索结果")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("/news/search?q=AI%20Agent")));
+    }
+
+    @Test
+    @WithMockUser(username = PHONE, roles = "USER")
+    void authenticatedNewsDetailIndexesOnFirstQuestionAndAnswersWithEvidence() throws Exception {
+        mockMvc.perform(get("/news"))
+                .andExpect(status().isOk())
+                .andExpect(view().name("news"))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("开源 AI Agent 进入企业工作流")))
+                .andExpect(content().string(org.hamcrest.Matchers.not(
+                        org.hamcrest.Matchers.containsString("data-refresh-recommendation-popup"))));
 
         mockMvc.perform(get("/news/detail").param("url", "demo://news/ai-agent"))
                 .andExpect(status().isOk())
@@ -116,10 +165,11 @@ class WebFlowIntegrationTest {
                 .andExpect(content().string(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("DEMO_FULL_TEXT"))));
 
         Long userId = userRepository.findByPhone(PHONE).orElseThrow().getId();
-        assertThat(chunkRepository.countByUserIdAndSourceUrl(userId, "demo://news/ai-agent")).isPositive();
-        assertThat(memoryRepository.findFirstByUserIdAndSourceUrlOrderByTimestampDesc(userId, "demo://news/ai-agent")
-                .orElseThrow().getSemanticTag()).isEqualTo("AI Agent");
-        assertThat(memoryService.recentTags(userId)).contains("AI Agent").doesNotContain("科技");
+        assertThat(chunkRepository.countByUserIdAndSourceUrl(userId, "demo://news/ai-agent")).isZero();
+        assertThat(memoryRepository.findFirstByUserIdAndSourceUrlOrderByTimestampDesc(
+                userId, "demo://news/ai-agent")).isEmpty();
+        assertThat(userArticleReadRepository.findByUserIdAndSourceUrl(userId, "demo://news/ai-agent"))
+                .isPresent().get().extracting(read -> read.getOpenCount()).isEqualTo(1);
 
         mockMvc.perform(post("/api/rag/ask").with(csrf())
                         .contentType(MediaType.APPLICATION_JSON)
@@ -127,12 +177,23 @@ class WebFlowIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.answer").isNotEmpty())
                 .andExpect(jsonPath("$.evidence[0].chunkIndex").isNumber())
-                .andExpect(jsonPath("$.evidence[0].similarity").isNumber());
+                .andExpect(jsonPath("$.evidence[0].similarity").isNumber())
+                .andExpect(jsonPath("$.indexStatus").value("READY"));
+
+        assertThat(chunkRepository.countByUserIdAndSourceUrl(userId, "demo://news/ai-agent")).isPositive();
+        assertThat(memoryRepository.findFirstByUserIdAndSourceUrlOrderByTimestampDesc(userId, "demo://news/ai-agent")
+                .orElseThrow().getSemanticTag()).isEqualTo("AI Agent");
+        assertThat(memoryService.recentTags(userId)).contains("AI Agent").doesNotContain("科技");
     }
 
     @Test
     @WithMockUser(username = PHONE, roles = "USER")
     void categoryTabRefreshesRequestedNewsBatchAndRendersNextBatchLink() throws Exception {
+        Long userId = userRepository.findByPhone(PHONE).orElseThrow().getId();
+        memoryRepository.save(new KnowledgeMemory(userId, "近期阅读 AI Agent", "AI Agent", "科技",
+                "用户近期持续阅读 AI Agent 工具调用与企业应用新闻。", List.of(1.0, 0.0, 0.0),
+                "demo://memory/refresh-popup", ArticleContentService.CLEAN_CONTENT_SOURCE));
+
         mockMvc.perform(get("/news")
                         .param("category", "科技")
                         .param("batch", "2")
@@ -144,12 +205,80 @@ class WebFlowIntegrationTest {
                 .andExpect(model().attribute("nextBatch", 3))
                 .andExpect(model().attribute("feedRefreshed", true))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("已刷新“科技”推荐 · 第 2 批")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("data-refresh-recommendation-popup")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("本次刷新推荐说明")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("Recent · 近期兴趣")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("长期兴趣语义相似")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("相邻主题探索")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("热点与时效")))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("↻ 换一批")))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("单击标签切换分类，双击标签刷新")))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("data-refresh-url")))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("/js/news.js")))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("batch=3")))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("refresh=true")));
+    }
+
+    @Test
+    @WithMockUser(username = PHONE, roles = "USER")
+    @SuppressWarnings("unchecked")
+    void returningFromDetailRestoresExactFeedWithoutRecallOrExposure() throws Exception {
+        MockHttpSession session = new MockHttpSession();
+        var initial = mockMvc.perform(get("/news").session(session)
+                        .param("category", "科技")
+                        .param("batch", "2")
+                        .param("refresh", "true"))
+                .andExpect(status().isOk())
+                .andExpect(model().attributeExists("feedViewId"))
+                .andReturn();
+        String viewId = (String) initial.getModelAndView().getModel().get("feedViewId");
+        List<NewsItemDto> original = (List<NewsItemDto>) initial.getModelAndView().getModel().get("news");
+        assertThat(viewId).isNotBlank();
+        assertThat(original).isNotEmpty();
+        long traceCount = recallRunRepository.count();
+        long exposureCount = recommendationExposureRepository.count();
+
+        NewsItemDto opened = original.get(0);
+        mockMvc.perform(get("/news/detail").session(session)
+                        .param("url", opened.url())
+                        .param("returnCategory", "科技")
+                        .param("returnBatch", "2")
+                        .param("returnViewId", viewId))
+                .andExpect(status().isOk())
+                .andExpect(model().attribute("returnViewId", viewId))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("restore=true")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString(viewId)));
+
+        Long userId = userRepository.findByPhone(PHONE).orElseThrow().getId();
+        assertThat(userArticleReadRepository.findByUserIdAndSourceUrl(userId, opened.url()))
+                .isPresent().get().extracting(read -> read.getLastMeaningfulAt()).isNull();
+        assertThat(recallContextFactory.create(userId, "科技", original).recentlySeenUrls())
+                .doesNotContain(CandidateMerger.normalizeUrl(opened.url()));
+
+        var restoredResult = mockMvc.perform(get("/news").session(session)
+                        .param("category", "科技")
+                        .param("batch", "2")
+                        .param("restore", "true")
+                        .param("viewId", viewId))
+                .andExpect(status().isOk())
+                .andExpect(model().attribute("feedRestored", true))
+                .andExpect(model().attribute("feedRefreshed", false))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("已恢复进入详情前的资讯列表")))
+                .andReturn();
+        List<NewsItemDto> restored = (List<NewsItemDto>) restoredResult.getModelAndView().getModel().get("news");
+        assertThat(restored).extracting(NewsItemDto::url)
+                .containsExactlyElementsOf(original.stream().map(NewsItemDto::url).toList());
+        assertThat(recallRunRepository.count()).isEqualTo(traceCount);
+        assertThat(recommendationExposureRepository.count()).isEqualTo(exposureCount);
+
+        mockMvc.perform(post("/api/article/engagement").session(session).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"url\":\"" + opened.url()
+                                + "\",\"dwellSeconds\":30,\"scrollPercent\":60}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.qualified").value(true));
+        assertThat(recallContextFactory.create(userId, "科技", original).recentlySeenUrls())
+                .contains(CandidateMerger.normalizeUrl(opened.url()));
     }
 
     @Test
@@ -168,16 +297,42 @@ class WebFlowIntegrationTest {
 
     @Test
     @WithMockUser(username = PHONE, roles = "USER")
-    void detailBackLinkReturnsToOriginCategoryAndBatch() throws Exception {
+    void detailBackLinkReturnsToOriginCategoryBatchAndFeedSnapshot() throws Exception {
+        String viewId = "test-feed-view";
         mockMvc.perform(get("/news/detail")
                         .param("url", "demo://news/ai-agent")
                         .param("returnCategory", "科技")
-                        .param("returnBatch", "2"))
+                        .param("returnBatch", "2")
+                        .param("returnViewId", viewId))
                 .andExpect(status().isOk())
                 .andExpect(model().attribute("returnCategory", "科技"))
                 .andExpect(model().attribute("returnBatch", 2))
+                .andExpect(model().attribute("returnViewId", viewId))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString(
-                        "href=\"/news?category=%E7%A7%91%E6%8A%80&amp;batch=2\"")));
+                        "href=\"/news?category=%E7%A7%91%E6%8A%80&amp;batch=2&amp;restore=true"
+                                + "&amp;viewId=" + viewId + "\"")));
+    }
+
+    @Test
+    @WithMockUser(username = PHONE, roles = "USER")
+    void agentPageSupportsUserDrivenMemoryAndLiveNewsSearch() throws Exception {
+        mockMvc.perform(get("/agent"))
+                .andExpect(status().isOk())
+                .andExpect(view().name("agent"))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("跨文章记忆与实时新闻联合检索")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("agentSearchForm")))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("/js/agent-search.js")));
+
+        mockMvc.perform(post("/api/agent/search").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"query\":\"AI Agent\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.newsKeyword").value("AI Agent"))
+                .andExpect(jsonPath("$.liveNewsStatus").value("success"))
+                .andExpect(jsonPath("$.liveNewsResults[0].title").value(
+                        org.hamcrest.Matchers.containsString("AI Agent")))
+                .andExpect(jsonPath("$.memoryResults").isArray())
+                .andExpect(jsonPath("$.latencyMs").isNumber());
     }
 
     @Test
@@ -428,6 +583,39 @@ class WebFlowIntegrationTest {
     }
 
     @Test
+    void repeatedMeaningfulReadUpdatesOneKnowledgeMemoryInsteadOfInsertingDuplicate() {
+        Long userId = userRepository.findByPhone(PHONE).orElseThrow().getId();
+        NewsItemDto article = newsService.list(userId, "科技").stream()
+                .filter(item -> "demo://news/ai-agent".equals(item.url())).findFirst().orElseThrow();
+
+        memoryService.recordReadAndIndex(userId, article);
+        memoryService.recordReadAndIndex(userId, article);
+
+        assertThat(memoryRepository.countByUserIdAndSourceUrl(userId, article.url())).isEqualTo(1);
+        assertThat(memoryRepository.findFirstByUserIdAndSourceUrlOrderByTimestampDesc(userId, article.url())
+                .orElseThrow().getReadCount()).isEqualTo(1);
+    }
+
+    @Test
+    void nextMeaningfulReadConsolidatesLegacyDuplicateMemories() {
+        Long userId = userRepository.findByPhone(PHONE).orElseThrow().getId();
+        newsService.list(userId, "科技");
+        NewsItemDto article = newsService.article("demo://news/ai-agent");
+        memoryRepository.save(new KnowledgeMemory(userId, article.title(), article.semanticTag(),
+                article.broadCategory(), article.content(), List.of(0.1, 0.2), article.url(),
+                article.contentSource()));
+        memoryRepository.save(new KnowledgeMemory(userId, article.title(), article.semanticTag(),
+                article.broadCategory(), article.content(), List.of(0.1, 0.2), article.url(),
+                article.contentSource()));
+
+        memoryService.recordReadAndIndex(userId, article);
+
+        assertThat(memoryRepository.countByUserIdAndSourceUrl(userId, article.url())).isEqualTo(1);
+        assertThat(memoryRepository.findFirstByUserIdAndSourceUrlOrderByTimestampDesc(userId, article.url())
+                .orElseThrow().getReadCount()).isEqualTo(2);
+    }
+
+    @Test
     @WithMockUser(username = PHONE, roles = "USER")
     void longArticleSavesBoundedKnowledgeMemoryAndBuildsChunks() throws Exception {
         Long userId = userRepository.findByPhone(PHONE).orElseThrow().getId();
@@ -443,7 +631,27 @@ class WebFlowIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(view().name("detail"))
                 .andExpect(content().string(org.hamcrest.Matchers.not(
-                        org.hamcrest.Matchers.containsString("向量索引暂不可用"))));
+                         org.hamcrest.Matchers.containsString("向量索引暂不可用"))));
+
+        assertThat(memoryRepository.findFirstByUserIdAndSourceUrlOrderByTimestampDesc(userId, url)).isEmpty();
+        assertThat(chunkRepository.countByUserIdAndSourceUrl(userId, url)).isZero();
+        mockMvc.perform(get("/api/article/index-status").param("url", url))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.stage").value("SHORT_READ"))
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("短期阅读")));
+        mockMvc.perform(post("/api/article/engagement").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"url\":\"" + url + "\",\"dwellSeconds\":30,\"scrollPercent\":60}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.qualified").value(true))
+                .andExpect(jsonPath("$.indexStatus").value("READY"))
+                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("索引完成")));
+
+        mockMvc.perform(get("/api/article/index-status").param("url", url))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.state").value("READY"))
+                .andExpect(jsonPath("$.stage").value("READY"))
+                .andExpect(jsonPath("$.total").value(org.hamcrest.Matchers.greaterThan(1)));
 
         memoryRepository.flush();
         var memory = memoryRepository.findFirstByUserIdAndSourceUrlOrderByTimestampDesc(userId, url).orElseThrow();
@@ -503,11 +711,20 @@ class WebFlowIntegrationTest {
         mockMvc.perform(get("/news/detail").param("url", "demo://news/ai-agent"))
                 .andExpect(status().isOk());
         newsService.list(userId, "科技", 2, true);
+        var afterOpen = recallRunRepository.findTop50ByUserIdOrderByCreatedAtDescIdDesc(userId).get(0);
+        assertThat(afterOpen.getInterestSnapshotJson()).doesNotContain("AI Agent");
+
+        mockMvc.perform(post("/api/article/engagement").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"url\":\"demo://news/ai-agent\",\"dwellSeconds\":30,\"scrollPercent\":60}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.qualified").value(true));
+        newsService.list(userId, "科技", 3, true);
         var afterRead = recallRunRepository.findTop50ByUserIdOrderByCreatedAtDescIdDesc(userId).get(0);
         assertThat(afterRead.getInterestSnapshotJson()).contains("AI Agent", "readCount", "lastReadAt");
         assertThat(afterRead.getInterestChangeJson()).contains("AI Agent", "newReadDetected");
 
-        newsService.list(userId, "科技", 3, true);
+        newsService.list(userId, "科技", 4, true);
         var plainRefresh = recallRunRepository.findTop50ByUserIdOrderByCreatedAtDescIdDesc(userId).get(0);
         assertThat(plainRefresh.getInterestSnapshotJson()).contains("AI Agent");
         assertThat(plainRefresh.getInterestChangeJson())
